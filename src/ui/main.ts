@@ -1,0 +1,257 @@
+/**
+ * The masked input card, described in A2UI and rendered with the Lit renderer.
+ *
+ * Runs in two places:
+ *  - inside the chat, as an MCP App (Claude Desktop, claude.ai and other MCP Apps hosts)
+ *  - as a local page on 127.0.0.1 (URL elicitation / browser fallback)
+ *
+ * The value is read straight from the A2UI data model when the user presses
+ * Save, encrypted with the server's per-request public key, and sent as
+ * ciphertext. It is never put into an A2UI action payload, so nothing that
+ * relays actions to an agent can see it.
+ */
+import { MessageProcessor } from "@a2ui/web_core";
+import { basicCatalog } from "@a2ui/web_core/catalogs/basic/v1";
+import { Context } from "@a2ui/lit";
+import { renderMarkdown } from "@a2ui/markdown-it";
+import { ContextProvider } from "@lit/context";
+import { App } from "@modelcontextprotocol/ext-apps";
+import { encryptForServer, type EncryptedPayload } from "../crypto.js";
+import type { BootInfo } from "../requests.js";
+
+type Boot = BootInfo & { mode?: string; transport?: "http" };
+
+interface Transport {
+  submit(destinationId: string, payload: EncryptedPayload): Promise<{ ok: boolean; error?: string; reference?: string }>;
+  cancel(): Promise<void>;
+}
+
+const SURFACE = "hushbox";
+const root = document.getElementById("app")!;
+// Lets A2UI Text render "### heading" etc. (markdown-it + DOMPurify).
+new ContextProvider(root, { context: Context.markdown as any, initialValue: renderMarkdown as any });
+
+function status(msg: string) {
+  root.replaceChildren(); root.insertAdjacentHTML("beforeend", `<div class="hb-status">${msg.replace(/[<&]/g, (c) => (c === "<" ? "&lt;" : "&amp;"))}</div>`);
+}
+
+function httpTransport(boot: Boot): Transport {
+  const token = new URLSearchParams(location.hash.slice(1)).get("t") ?? "";
+  history.replaceState(null, "", location.pathname); // drop the token from the address bar
+  const post = (path: string, body: unknown) =>
+    fetch(`/r/${boot.requestId}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => r.json());
+  return {
+    async submit(destinationId, payload) {
+      const r = await post("/submit", { token, destinationId, payload });
+      return r.ok ? { ok: true, reference: r.outcome?.reference } : { ok: false, error: r.error };
+    },
+    async cancel() {
+      await post("/cancel", { token });
+    },
+  };
+}
+
+function appTransport(app: App, boot: Boot, token: string): Transport {
+  return {
+    async submit(destinationId, payload) {
+      const r: any = await app.callServerTool({
+        name: "submit_secret",
+        arguments: { requestId: boot.requestId, token, destinationId, payload },
+      });
+      const sc = r?.structuredContent ?? {};
+      return sc.ok ? { ok: true, reference: sc.outcome?.reference } : { ok: false, error: sc.error ?? "Could not store it." };
+    },
+    async cancel() {
+      await app.callServerTool({ name: "cancel_secret_request", arguments: { requestId: boot.requestId, token } });
+    },
+  };
+}
+
+/* ------------------------------------------------------------ A2UI surface */
+
+function cardMessages(boot: Boot) {
+  const destLabel = boot.destinations.find((d) => d.id === boot.selectedDestination)?.label ?? boot.selectedDestination;
+  const children = ["title"];
+  const components: any[] = [
+    { id: "root", component: "Card", child: "col" },
+    { id: "title", component: "Text", text: `### 🔑 ${boot.name}`, variant: "body" },
+  ];
+  if (boot.description) {
+    children.push("desc");
+    components.push({ id: "desc", component: "Text", text: boot.description, variant: "body" });
+  }
+  children.push("secret");
+  components.push({
+    id: "secret",
+    component: "TextField",
+    label: "Value",
+    placeholder: "Paste or type — input is hidden",
+    variant: "obscured",
+    value: { "@path": "/secret" },
+  });
+  if (boot.requireConfirmation) {
+    children.push("confirm");
+    components.push({
+      id: "confirm",
+      component: "TextField",
+      label: "Confirm value",
+      variant: "obscured",
+      value: { "@path": "/confirm" },
+    });
+  }
+  if (boot.showDestinationPicker) {
+    children.push("dest");
+    components.push({
+      id: "dest",
+      component: "ChoicePicker",
+      label: "Save to",
+      variant: "mutuallyExclusive",
+      displayStyle: "chips",
+      options: boot.destinations.map((d) => ({ label: d.label, value: d.id })),
+      value: { "@path": "/destination" },
+    });
+  } else {
+    children.push("destfixed");
+    components.push({ id: "destfixed", component: "Text", text: `Saves to: ${destLabel}`, variant: "caption" });
+  }
+  if (boot.envFile) {
+    children.push("envfile");
+    components.push({ id: "envfile", component: "Text", text: `File: ${boot.envFile}`, variant: "caption" });
+  }
+  children.push("note", "buttons", "status");
+  components.push(
+    {
+      id: "note",
+      component: "Text",
+      text: "Encrypted on this card and stored on your device. The AI never sees this value.",
+      variant: "caption",
+    },
+    { id: "buttons", component: "Row", children: ["cancel", "save"], justify: "end" },
+    { id: "cancel_t", component: "Text", text: "Cancel" },
+    { id: "cancel", component: "Button", child: "cancel_t", variant: "borderless", action: { event: { name: "cancel", context: {} } } },
+    { id: "save_t", component: "Text", text: "Save secret" },
+    {
+      id: "save",
+      component: "Button",
+      child: "save_t",
+      variant: "primary",
+      // Deliberately no data in the context: the value never travels in an action.
+      action: { event: { name: "save", context: {} } },
+    },
+    { id: "status", component: "Text", text: { "@path": "/status" }, variant: "caption" },
+  );
+  components.splice(1, 0, { id: "col", component: "Column", children });
+
+  return [
+    { version: "1.0", createSurface: { surfaceId: SURFACE, catalogId: basicCatalog.id } },
+    { version: "1.0", updateComponents: { surfaceId: SURFACE, components } },
+    {
+      version: "1.0",
+      updateDataModel: {
+        surfaceId: SURFACE,
+        value: { secret: "", confirm: "", destination: [boot.selectedDestination], status: "" },
+      },
+    },
+  ];
+}
+
+function doneMessages(title: string, detail: string) {
+  return [
+    {
+      version: "1.0",
+      updateComponents: {
+        surfaceId: SURFACE,
+        components: [
+          { id: "root", component: "Card", child: "col" },
+          { id: "col", component: "Column", children: ["title", "detail"] },
+          { id: "title", component: "Text", text: `### ${title}`, variant: "body" },
+          { id: "detail", component: "Text", text: detail, variant: "caption" },
+        ],
+      },
+    },
+    // Wipe everything the user typed from the model.
+    { version: "1.0", updateDataModel: { surfaceId: SURFACE, value: { secret: "", confirm: "", status: "" } } },
+  ];
+}
+
+function mount(boot: Boot, transport: Transport) {
+  let busy = false;
+  const read = (path: string) => {
+    const s: any = processor.getSurface(SURFACE)?.dataModel.getSignal(path);
+    return s?.peek ? s.peek() : s?.value;
+  };
+  const setStatus = (t: string) =>
+    processor.processMessages([{ version: "1.0", updateDataModel: { surfaceId: SURFACE, path: "/status", value: t } } as any]);
+
+  const processor = new MessageProcessor([basicCatalog], async (action) => {
+    if (busy) return;
+    if (action.name === "cancel") {
+      busy = true;
+      await transport.cancel().catch(() => undefined);
+      processor.processMessages(doneMessages("Cancelled", `${boot.name} was not saved.`) as any);
+      return;
+    }
+    if (action.name !== "save") return;
+    let value = String(read("/secret") ?? "");
+    if (!value) return setStatus("Enter a value first.");
+    if (boot.requireConfirmation && value !== String(read("/confirm") ?? "")) return setStatus("The two values don't match.");
+    const sel = read("/destination");
+    const destinationId = (Array.isArray(sel) ? sel[0] : sel) || boot.selectedDestination;
+    busy = true;
+    setStatus("Encrypting and saving…");
+    try {
+      const payload = await encryptForServer(boot.publicKey, boot.requestId, value);
+      value = "";
+      const r = await transport.submit(destinationId, payload);
+      if (r.ok) {
+        const label = boot.destinations.find((d) => d.id === destinationId)?.label ?? destinationId;
+        processor.processMessages(doneMessages(`✓ ${boot.name} saved`, `${label} · ${r.reference ?? ""}`) as any);
+      } else {
+        busy = false;
+        setStatus(`Not saved: ${r.error}. You can fix it and try again.`);
+      }
+    } catch (e) {
+      busy = false;
+      setStatus(`Not saved: ${(e as Error).message}`);
+    }
+  });
+
+  processor.onSurfaceCreated((surface) => {
+    const el = document.createElement("a2ui-surface") as any;
+    el.surface = surface;
+    root.replaceChildren(el);
+  });
+  processor.processMessages(cardMessages(boot) as any);
+}
+
+/* --------------------------------------------------------------- bootstrap */
+
+const httpBoot = (window as any).__HUSHBOX_BOOT__ as Boot | undefined;
+if (httpBoot) {
+  document.documentElement.classList.add("standalone");
+  mount(httpBoot, httpTransport(httpBoot));
+} else {
+  status("Waiting for the request…");
+  const app = new App({ name: "hushbox", version: "0.1.0" }, {}, { autoResize: true });
+  app.ontoolresult = (params: any) => {
+    const boot = params?.structuredContent as Boot | undefined;
+    const token = params?._meta?.["hushbox/uiToken"] as string | undefined;
+    if (!boot?.requestId) return;
+    if (boot.mode !== "chat" || !token) {
+      status(`${boot.name ?? "The secret"} is being collected outside the chat (system dialog or browser).`);
+      return;
+    }
+    mount(boot, appTransport(app, boot, token));
+  };
+  app.onhostcontextchanged = (ctx: any) => {
+    if (ctx?.theme) document.documentElement.dataset.theme = ctx.theme;
+  };
+  app.connect().then(() => {
+    const t = (app.getHostContext() as any)?.theme;
+    if (t) document.documentElement.dataset.theme = t;
+  });
+}

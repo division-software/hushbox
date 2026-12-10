@@ -1,0 +1,234 @@
+import { checkbox, confirm, input, select } from "@inquirer/prompts";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, copyFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { ConfigSchema, CONFIG_PATH, loadConfig, saveConfig, type Config, type Destination } from "./config.js";
+import { checkDestination } from "./backends/index.js";
+import { run, which } from "./util.js";
+
+type Choice = { id: string; name: string; available: boolean; build: () => Promise<Destination> };
+
+export async function runWizard(): Promise<void> {
+  console.log("\n  hushbox setup — where should secrets go when an agent asks for one?\n");
+  if (existsSync(CONFIG_PATH)) {
+    const again = await confirm({ message: `A config already exists at ${CONFIG_PATH}. Replace it?`, default: false });
+    if (!again) return;
+  }
+
+  const has = async (c: string) => Boolean(await which(c));
+  const isMac = process.platform === "darwin";
+  const choices: Choice[] = [
+    {
+      id: "keychain",
+      name: "macOS Keychain",
+      available: isMac,
+      build: async () => ({
+        type: "macos-keychain",
+        label: "macOS Keychain",
+        service: await input({ message: "Keychain service name", default: "hushbox" }),
+      }),
+    },
+    {
+      id: "libsecret",
+      name: "GNOME Keyring / KWallet (libsecret)",
+      available: process.platform === "linux" && (await has("secret-tool")),
+      build: async () => ({ type: "libsecret", label: "System keyring", service: "hushbox" }),
+    },
+    {
+      id: "dotenv",
+      name: ".env file",
+      available: true,
+      build: async () => {
+        const path = await input({ message: "Default .env file", default: "~/.secrets.env" });
+        const allowPathOverride = await confirm({
+          message: "Let the agent target a project's .env (e.g. ~/code/app/.env) per secret?",
+          default: true,
+        });
+        const allowedRoots = allowPathOverride
+          ? (await input({ message: "Allowed project roots (comma separated)", default: "~" }))
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : [];
+        return { type: "dotenv", label: path, path, allowPathOverride, allowedRoots };
+      },
+    },
+    {
+      id: "1password",
+      name: "1Password (op CLI)",
+      available: await has("op"),
+      build: async () => {
+        let vaults: string[] = [];
+        const r = await run("op", ["vault", "list", "--format", "json"]).catch(() => null);
+        if (r?.code === 0) vaults = JSON.parse(r.stdout).map((v: { name: string }) => v.name);
+        const vault = vaults.length
+          ? await select({ message: "1Password vault", choices: vaults.map((v) => ({ name: v, value: v })) })
+          : await input({ message: "1Password vault name", default: "Private" });
+        return { type: "1password", label: `1Password · ${vault}`, vault, category: "API Credential" };
+      },
+    },
+    {
+      id: "bitwarden",
+      name: "Bitwarden (bw CLI)",
+      available: await has("bw"),
+      build: async () => ({ type: "bitwarden", label: "Bitwarden" }),
+    },
+    {
+      id: "vault",
+      name: "HashiCorp Vault (KV v2)",
+      available: await has("vault"),
+      build: async () => ({
+        type: "hashicorp-vault",
+        label: "HashiCorp Vault",
+        mount: await input({ message: "KV mount", default: "secret" }),
+        path: await input({ message: "Path template", default: "hushbox/{name}" }),
+        field: "value",
+      }),
+    },
+    {
+      id: "custom",
+      name: "Any CLI (your own vault, Doppler, Infisical, gh/wrangler secrets…)",
+      available: true,
+      build: async () => {
+        const preset = await select({
+          message: "Which CLI?",
+          choices: [
+            { name: "platform vault (your platform CLI)", value: "platform" },
+            { name: "Doppler", value: "doppler" },
+            { name: "Cloudflare Workers secret (wrangler)", value: "wrangler" },
+            { name: "GitHub Actions secret (gh)", value: "gh" },
+            { name: "Something else", value: "other" },
+          ],
+        });
+        const defaults: Record<string, string> = {
+          platform: "platform vault set {name}",
+          doppler: "doppler secrets set {name}",
+          wrangler: "wrangler secret put {name}",
+          gh: "gh secret set {name}",
+          other: "",
+        };
+        console.log("  The secret is piped to the command on stdin. {name} and {description} are substituted.");
+        const line = await input({
+          message: "Command",
+          default: defaults[preset],
+          validate: (v) => (v.trim() ? true : "Required"),
+        });
+        const [command, ...args] = line.trim().split(/\s+/);
+        return {
+          type: "command",
+          label: await input({ message: "Label shown in the card", default: preset === "other" ? command : `${preset}` }),
+          command,
+          args,
+          secretVia: "stdin",
+          secretEnvVar: "HUSHBOX_SECRET",
+          reference: `${command}:{name}`,
+        };
+      },
+    },
+  ];
+
+  const picked = await checkbox({
+    message: "Which destinations do you want available? (space to toggle)",
+    choices: choices.map((c) => ({
+      name: c.available ? c.name : `${c.name} (not detected)`,
+      value: c.id,
+      checked: c.available && ["keychain", "libsecret", "dotenv", "1password"].includes(c.id),
+    })),
+    validate: (v) => (v.length ? true : "Pick at least one"),
+  });
+
+  const destinations: Record<string, Destination> = {};
+  for (const id of picked) {
+    const c = choices.find((x) => x.id === id)!;
+    console.log(`\n  ${c.name}`);
+    let key = id;
+    if (id === "custom") key = (await input({ message: "Id for this destination", default: "platform" })).replace(/\W/g, "-");
+    destinations[key] = await c.build();
+    const chk = await checkDestination(destinations[key]);
+    console.log(`  ${chk.ok ? "✓" : "!"} ${chk.message}`);
+  }
+
+  const ids = Object.keys(destinations);
+  const defaultDestination =
+    ids.length === 1 ? ids[0] : await select({ message: "Default destination", choices: ids.map((i) => ({ name: i, value: i })) });
+
+  const askDestination = (await select({
+    message: "When should the input card let you choose where a secret goes?",
+    choices: [
+      { name: "Only when the agent didn't pick one (recommended)", value: "when-unspecified" },
+      { name: "Always — I decide every time", value: "always" },
+      { name: "Never — use the agent's choice or my default", value: "never" },
+    ],
+  })) as Config["askDestination"];
+
+  const inputMethod = (await select({
+    message: "How should the masked input appear?",
+    choices: [
+      { name: "Auto: card in the chat when supported, else system dialog / browser (recommended)", value: "auto" },
+      { name: "Always a system password dialog on this machine", value: "native" },
+      { name: "Always a private page in my browser", value: "browser" },
+    ],
+  })) as Config["inputMethod"];
+
+  const requireConfirmation = await confirm({ message: "Ask me to type each secret twice?", default: false });
+
+  const cfg = ConfigSchema.parse({ defaultDestination, askDestination, inputMethod, requireConfirmation, destinations });
+  saveConfig(cfg);
+  console.log(`\n  Saved ${CONFIG_PATH}\n`);
+
+  await offerClientInstall();
+}
+
+const DESKTOP_CONFIG =
+  process.platform === "darwin"
+    ? join(homedir(), "Library/Application Support/Claude/claude_desktop_config.json")
+    : process.platform === "win32"
+      ? join(process.env.APPDATA ?? homedir(), "Claude/claude_desktop_config.json")
+      : join(homedir(), ".config/Claude/claude_desktop_config.json");
+
+export async function offerClientInstall(): Promise<void> {
+  const targets = await checkbox({
+    message: "Add hushbox to:",
+    choices: [
+      { name: "Claude Desktop", value: "desktop", checked: existsSync(DESKTOP_CONFIG) },
+      { name: "Claude Code (user scope)", value: "code", checked: Boolean(await which("claude")) },
+    ],
+  });
+  if (targets.includes("desktop")) installDesktop();
+  if (targets.includes("code")) await installClaudeCode();
+  if (!targets.length) printManual();
+}
+
+function serverEntry() {
+  return { command: "npx", args: ["-y", "hushbox@latest", "serve"] };
+}
+
+export function installDesktop() {
+  mkdirSync(dirname(DESKTOP_CONFIG), { recursive: true });
+  const cur = existsSync(DESKTOP_CONFIG) ? JSON.parse(readFileSync(DESKTOP_CONFIG, "utf8")) : {};
+  if (existsSync(DESKTOP_CONFIG)) copyFileSync(DESKTOP_CONFIG, DESKTOP_CONFIG + ".bak");
+  cur.mcpServers = { ...(cur.mcpServers ?? {}), hushbox: serverEntry() };
+  writeFileSync(DESKTOP_CONFIG, JSON.stringify(cur, null, 2) + "\n");
+  console.log(`  ✓ Claude Desktop: added to ${DESKTOP_CONFIG} (backup .bak). Restart Claude Desktop.`);
+}
+
+export async function installClaudeCode() {
+  const e = serverEntry();
+  const r = await run("claude", ["mcp", "add", "--scope", "user", "hushbox", "--", e.command, ...e.args]).catch(() => null);
+  if (r?.code === 0) console.log("  ✓ Claude Code: added (user scope).");
+  else console.log("  ! Couldn't run `claude mcp add`. Run it yourself:\n    claude mcp add --scope user hushbox -- npx -y hushbox@latest serve");
+}
+
+function printManual() {
+  console.log(`  Add this MCP server to your client:\n${JSON.stringify({ mcpServers: { hushbox: serverEntry() } }, null, 2)}`);
+}
+
+export async function doctor(): Promise<void> {
+  const cfg = loadConfig();
+  console.log(`config: ${existsSync(CONFIG_PATH) ? CONFIG_PATH : "(none — using defaults, run `hushbox init`)"}`);
+  console.log(`default: ${cfg.defaultDestination} · ask: ${cfg.askDestination} · input: ${cfg.inputMethod}`);
+  for (const [id, d] of Object.entries(cfg.destinations)) {
+    const r = await checkDestination(d);
+    console.log(`${r.ok ? "✓" : "✗"} ${id} [${d.type}] ${r.message}`);
+  }
+}

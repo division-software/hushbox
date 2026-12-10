@@ -1,0 +1,56 @@
+{
+  "name": "hushbox",
+  "version": "0.1.0",
+  "description": "Let AI agents ask you for secrets through a masked input. The value goes straight into your .env, keychain, vault or password manager and never reaches the model.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "hushbox": "dist/cli.js"
+  },
+  "main": "dist/server.js",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "SECURITY.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "secrets",
+    "claude",
+    "a2ui",
+    "mcp-apps",
+    "1password",
+    "keychain",
+    "vault",
+    "dotenv"
+  ],
+  "scripts": {
+    "build:ui": "node scripts/build-ui.mjs",
+    "build": "npm run build:ui && tsc -p tsconfig.json && node scripts/postbuild.mjs",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "dev": "tsc -w -p tsconfig.json"
+  },
+  "dependencies": {
+    "@inquirer/prompts": "^8.0.0",
+    "@modelcontextprotocol/core": "^2.5.0",
+    "@modelcontextprotocol/ext-apps": "^2.0.4",
+    "@modelcontextprotocol/server": "^2.5.0",
+    "zod": "^4.2.0"
+  },
+  "devDependencies": {
+    "@a2ui/lit": "^0.17.0",
+    "@a2ui/markdown-it": "^0.2.5",
+    "@a2ui/web_core": "^0.17.0",
+    "@lit/context": "^1.1.6",
+    "@modelcontextprotocol/client": "^2.5.0",
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.25.0",
+    "lit": "^3.3.0",
+    "typescript": "^5.9.0"
+  }
+}

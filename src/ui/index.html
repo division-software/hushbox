@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="referrer" content="no-referrer" />
+<title>hushbox · enter secret</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --a2ui-color-primary: #3d5afe;
+    --a2ui-color-primary-hover: #304ffe;
+    --a2ui-color-on-primary: #fff;
+    --a2ui-color-surface: #ffffff;
+    --a2ui-color-on-surface: #1b1c1f;
+    --a2ui-color-on-background: #1b1c1f;
+    --a2ui-text-color-text: #1b1c1f;
+    --a2ui-text-caption-color: #5f6368;
+    --a2ui-color-input: #f6f7f9;
+    --a2ui-color-on-input: #1b1c1f;
+    --a2ui-color-border: #dcdfe4;
+    --a2ui-border-radius: 12px;
+    --a2ui-textfield-border-radius: 10px;
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  :root[data-theme="dark"] {
+    --a2ui-color-primary: #8c9eff;
+    --a2ui-color-primary-hover: #a3b1ff;
+    --a2ui-color-on-primary: #0b0d17;
+    --a2ui-color-surface: #1f2023;
+    --a2ui-color-on-surface: #eceef1;
+    --a2ui-color-on-background: #eceef1;
+    --a2ui-text-color-text: #eceef1;
+    --a2ui-text-caption-color: #a2a7b0;
+    --a2ui-color-input: #2a2c30;
+    --a2ui-color-on-input: #eceef1;
+    --a2ui-color-border: #3a3d42;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --a2ui-color-primary: #8c9eff;
+      --a2ui-color-on-primary: #0b0d17;
+      --a2ui-color-surface: #1f2023;
+      --a2ui-color-on-surface: #eceef1;
+      --a2ui-color-on-background: #eceef1;
+      --a2ui-text-color-text: #eceef1;
+      --a2ui-text-caption-color: #a2a7b0;
+      --a2ui-color-input: #2a2c30;
+      --a2ui-color-on-input: #eceef1;
+      --a2ui-color-border: #3a3d42;
+    }
+  }
+  html, body { margin: 0; background: transparent; }
+  #app { max-width: 520px; }
+  .standalone body { background: #eef0f4; min-height: 100vh; display: grid; place-items: center; }
+  :root[data-theme="dark"].standalone body { background: #121316; }
+  @media (prefers-color-scheme: dark) { :root.standalone:not([data-theme="light"]) body { background: #121316; } }
+  .standalone #app { width: min(520px, 92vw); }
+  .hb-status { font-size: 14px; color: var(--a2ui-text-caption-color); padding: 12px 4px; }
+</style>
+<!--HUSHBOX_BOOT-->
+</head>
+<body>
+<div id="app"></div>
+<script type="module">/*HUSHBOX_BUNDLE*/</script>
+</body>
+</html>
