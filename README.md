@@ -66,7 +66,7 @@ Config lives in `~/.config/hushbox/config.json` (mode 0600):
     "op":       { "type": "1password", "label": "1Password · Dev", "vault": "Dev" },
     "bw":       { "type": "bitwarden" },
     "vault":    { "type": "hashicorp-vault", "mount": "secret", "path": "hushbox/{name}" },
-    "platform": { "type": "command", "label": "platform vault", "command": "platform", "args": ["vault", "set", "{name}"] },
+    "platform": { "type": "command", "label": "platform vault", "command": "platform", "args": ["put", "apps/hushbox", "{name}=-"], "reference": "platform:apps/hushbox#{name}" },
     "doppler":  { "type": "command", "command": "doppler", "args": ["secrets", "set", "{name}"] },
     "worker":   { "type": "command", "command": "wrangler", "args": ["secret", "put", "{name}"] }
   }

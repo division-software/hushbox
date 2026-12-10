@@ -93,7 +93,7 @@ export async function runWizard(): Promise<void> {
         const preset = await select({
           message: "Which CLI?",
           choices: [
-            { name: "platform vault (your platform CLI)", value: "platform" },
+            { name: "platform vault (division-software/platform → Vaultwarden)", value: "platform" },
             { name: "Doppler", value: "doppler" },
             { name: "Cloudflare Workers secret (wrangler)", value: "wrangler" },
             { name: "GitHub Actions secret (gh)", value: "gh" },
@@ -101,13 +101,22 @@ export async function runWizard(): Promise<void> {
           ],
         });
         const defaults: Record<string, string> = {
-          platform: "platform vault set {name}",
+          platform: "platform put apps/{item} {name}=-",
           doppler: "doppler secrets set {name}",
           wrangler: "wrangler secret put {name}",
           gh: "gh secret set {name}",
           other: "",
         };
         console.log("  The secret is piped to the command on stdin. {name} and {description} are substituted.");
+        let item = "";
+        if (preset === "platform") {
+          item = await input({
+            message: "Vault item path under apps/ (lowercase, e.g. hushbox or regieo/dev)",
+            default: "hushbox",
+            validate: (v) => (/^[a-z0-9._-]+(\/[a-z0-9._-]+)*$/.test(v) ? true : "lowercase a-z 0-9 . _ - and /"),
+          });
+          defaults.platform = `platform put apps/${item} {name}=-`;
+        }
         const line = await input({
           message: "Command",
           default: defaults[preset],
@@ -121,7 +130,7 @@ export async function runWizard(): Promise<void> {
           args,
           secretVia: "stdin",
           secretEnvVar: "HUSHBOX_SECRET",
-          reference: `${command}:{name}`,
+          reference: preset === "platform" ? `platform:apps/${item}#{name}` : `${command}:{name}`,
         };
       },
     },
