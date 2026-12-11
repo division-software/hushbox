@@ -52,6 +52,8 @@ claude mcp add --scope user hushbox -- npx -y hushbox@latest serve
 
 claude.ai and the Claude app can only reach public URLs, so a small Cloudflare Worker (`worker/`) is the public MCP endpoint and relays to `hushbox agent`, which runs on your computer and connects *out* to it. The Worker never sees a secret: the card encrypts the value to a key that only your agent holds, and the Worker relays ciphertext. It stores no destinations.
 
+<p align="center"><img src="docs/chat-card.png" width="420" alt="hushbox card in the Claude iPhone app: masked MONID_API_KEY input saving to the platform vault"></p>
+
 ### Deploy your own relay
 
 The repo ships the Worker code only, no deployment config: you deploy it to your own Cloudflare account. You need a Cloudflare account and Node 20+.
