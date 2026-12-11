@@ -82,6 +82,13 @@ export const ConfigSchema = z.object({
   requireConfirmation: z.boolean().default(false),
   timeoutSeconds: z.number().int().min(30).max(3600).default(300),
   destinations: z.record(z.string(), DestinationSchema),
+  /** Remote mode (`hushbox agent`): the relay Worker this machine connects out to. */
+  remote: z
+    .object({
+      url: z.string().min(1),
+      agentToken: z.string().min(16),
+    })
+    .optional(),
 });
 
 export type Config = z.infer<typeof ConfigSchema>;

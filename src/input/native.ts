@@ -56,11 +56,12 @@ export async function nativePrompt(title: string, message: string): Promise<stri
   throw new Error("No native dialog available");
 }
 
-export async function nativeChoose(title: string, prompt: string, options: string[]): Promise<string | null> {
+export async function nativeChoose(title: string, prompt: string, options: string[], signal?: AbortSignal): Promise<string | null> {
   if (options.length <= 1) return options[0] ?? null;
   if (process.platform === "darwin") {
     const r = await run("osascript", ["-l", "JavaScript", "-e", JXA_CHOOSE, title, prompt, ...options], {
       timeoutMs: 600_000,
+      signal,
     });
     return r.stdout.trim() || null;
   }

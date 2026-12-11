@@ -37,7 +37,7 @@ export interface RunResult {
 export function run(
   cmd: string,
   args: string[],
-  opts: { stdin?: string | Buffer; env?: NodeJS.ProcessEnv; timeoutMs?: number; cwd?: string } = {},
+  opts: { stdin?: string | Buffer; env?: NodeJS.ProcessEnv; timeoutMs?: number; cwd?: string; signal?: AbortSignal } = {},
 ): Promise<RunResult> {
   return new Promise((resolvePromise, reject) => {
     const child = spawn(cmd, args, {
@@ -46,6 +46,7 @@ export function run(
       cwd: opts.cwd,
       shell: false,
     });
+    opts.signal?.addEventListener("abort", () => child.kill("SIGTERM"), { once: true });
     let stdout = "";
     let stderr = "";
     const timer = setTimeout(() => {

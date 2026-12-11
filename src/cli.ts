@@ -10,6 +10,8 @@ const HELP = `hushbox ${VERSION} — masked secret input for AI agents
 Usage:
   hushbox init                 Setup wizard: pick destinations, add to Claude
   hushbox serve                Run the MCP server on stdio (what Claude launches)
+  hushbox agent                Connect to your relay Worker (claude.ai / phone)
+  hushbox approve CODE         Approve a connector sign-in shown on the authorize page
   hushbox set NAME [--to ID]   Enter a secret in this terminal (masked) and store it
   hushbox list                 Show what was stored where (names only)
   hushbox doctor               Check each destination is reachable
@@ -25,6 +27,13 @@ async function main() {
       return;
     case "serve":
       return serve();
+    case "agent":
+      return (await import("./agent.js")).runAgent(loadConfig());
+    case "approve": {
+      if (!rest[0]) throw new Error("Usage: hushbox approve CODE");
+      console.log(await (await import("./agent.js")).approveViaSocket(rest[0]));
+      return;
+    }
     case "init":
       return (await import("./wizard.js")).runWizard();
     case "install":

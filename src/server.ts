@@ -22,7 +22,14 @@ type Method = "chat" | "url" | "native" | "browser";
 
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
 
-export function createHushboxServer(cfg: Config) {
+export interface ServerOptions {
+  /** Share one manager across servers (stateless HTTP builds a new McpServer per request). */
+  manager?: RequestManager;
+  /** Reached through the relay: the 127.0.0.1 url/browser methods are unreachable, so only chat (or native) is used. */
+  remote?: boolean;
+}
+
+export function createHushboxServer(cfg: Config, opts: ServerOptions = {}) {
   const server = new McpServer(
     { name: "hushbox", version: VERSION },
     {
@@ -32,7 +39,7 @@ export function createHushboxServer(cfg: Config) {
         "use the returned reference (an env var name in a .env file, a keychain item, an op:// reference, a vault path) in code and config.",
     },
   );
-  const manager = new RequestManager(cfg);
+  const manager = opts.manager ?? new RequestManager(cfg);
   const page = new LocalPage(manager);
   const stateKey = randomBytes(32);
 
@@ -53,6 +60,13 @@ export function createHushboxServer(cfg: Config) {
     const want = cfg.inputMethod;
     const chatOk = Boolean(getUiCapability(caps)?.mimeTypes?.includes(RESOURCE_MIME_TYPE));
     const urlOk = Boolean(caps?.elicitation?.url);
+    if (opts.remote) {
+      // Stateless legacy requests may carry no capabilities: assume the card can render.
+      const unknown = Object.keys(caps).length === 0;
+      if (want === "native" && (await nativeAvailable())) return "native";
+      if (chatOk || unknown) return "chat";
+      return (await nativeAvailable()) ? "native" : "chat";
+    }
     if (want === "chat") return chatOk ? "chat" : (await nativeAvailable()) ? "native" : "browser";
     if (want === "url") return urlOk ? "url" : (await nativeAvailable()) ? "native" : "browser";
     if (want === "native" || want === "browser") return want;

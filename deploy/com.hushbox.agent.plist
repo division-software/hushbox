@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Copy to ~/Library/LaunchAgents/, replace YOURUSER and the paths, then:
+     launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.hushbox.agent.plist
+     It must be a LaunchAgent (GUI session): the approval dialog and the keychain need your login. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.hushbox.agent</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/bin/node</string>
+    <string>/Users/YOURUSER/hushbox/dist/cli.js</string>
+    <string>agent</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>/Users/YOURUSER/Library/Logs/hushbox-agent.log</string>
+  <key>StandardErrorPath</key><string>/Users/YOURUSER/Library/Logs/hushbox-agent.log</string>
+</dict>
+</plist>

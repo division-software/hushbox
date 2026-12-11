@@ -14,6 +14,14 @@
 - A compromised MCP host that renders a fake card. Check that the card comes from the `hushbox` server.
 - An agent that later reads the secret back from where it was stored (e.g. `cat .env`). hushbox keeps secrets out of the conversation when they are entered. Choose destinations (keychain, password manager, vault references) and permissions that also keep your agent from reading them back if that matters to you.
 
+## Remote mode (relay Worker)
+
+- The Worker relays MCP JSON-RPC. Secrets cross it only as ECDH/AES-GCM ciphertext made by the card for a per-request key that never leaves your agent, so a compromised Worker, Cloudflare account or log cannot read them. It can, however, see request metadata (secret names, descriptions, destination ids, stored references) and can drop, delay or replay messages. The card HTML also travels through the relay, so a malicious Worker could swap in a card that sends the value elsewhere: treat your own Cloudflare account and deployment as trusted for card integrity.
+- Agent auth: the agent token is sent in the WebSocket subprotocol; the Worker stores only its SHA-256 (`AGENT_TOKEN_SHA256`) and compares in constant time. Anyone with the token can impersonate your agent and receive relayed MCP traffic (including ciphertext requests), so treat it like a password and rotate by re-running `wrangler secret put`.
+- Client auth: OAuth 2.1 with PKCE and dynamic client registration. Anyone can register a client and open `/authorize`, so authorization is not granted by the Worker: it needs your approval on the computer running the agent. The dialog shows the client name (self-declared, so untrusted) and a code that must match the page you are looking at. Do not approve a code you did not just see. Codes are single-use, expire after 5 minutes, and at most 5 approval prompts per 10 minutes are sent.
+- Once approved, a client holds an OAuth token and can call every hushbox tool; each secret still needs you to type it into a card. Revoke by redeploying with a new KV namespace or deleting the grants in `OAUTH_KV`.
+- The 127.0.0.1 page and browser methods are never used remotely.
+
 ## Reporting
 
 Please open a private security advisory on GitHub rather than a public issue.

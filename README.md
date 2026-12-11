@@ -48,6 +48,69 @@ claude mcp add --scope user hushbox -- npx -y hushbox@latest serve
 { "mcpServers": { "hushbox": { "command": "npx", "args": ["-y", "hushbox@latest", "serve"] } } }
 ```
 
+## Use from claude.ai and your phone
+
+claude.ai and the Claude app can only reach public URLs, so a small Cloudflare Worker (`worker/`) is the public MCP endpoint and relays to `hushbox agent`, which runs on your computer and connects *out* to it. The Worker never sees a secret: the card encrypts the value to a key that only your agent holds, and the Worker relays ciphertext. It stores no destinations.
+
+### Deploy your own relay
+
+The repo ships the Worker code only, no deployment config: you deploy it to your own Cloudflare account. You need a Cloudflare account and Node 20+.
+
+1. Install the Worker's dependencies and sign in to Cloudflare:
+
+   ```sh
+   cd worker && npm install
+   npx wrangler login
+   ```
+
+2. Create a KV namespace for OAuth grants and note the `id` it prints:
+
+   ```sh
+   npx wrangler kv namespace create hushbox-oauth
+   ```
+
+3. Create `worker/wrangler.jsonc` (it is gitignored) and paste that id:
+
+   ```jsonc
+   {
+     "name": "hushbox-relay",
+     "main": "src/index.ts",
+     "compatibility_date": "2026-10-01",
+     "compatibility_flags": ["nodejs_compat"],
+     "workers_dev": true,
+     "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "<your KV namespace id>" }],
+     "durable_objects": { "bindings": [{ "name": "RELAY", "class_name": "Relay" }] },
+     "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Relay"] }]
+   }
+   ```
+
+4. Make an agent token, keep it, and give the Worker only its SHA-256:
+
+   ```sh
+   TOKEN=$(openssl rand -hex 32)
+   printf %s "$TOKEN" | shasum -a 256 | cut -d' ' -f1 | npx wrangler secret put AGENT_TOKEN_SHA256
+   ```
+
+5. Deploy. Wrangler prints your URL, `https://hushbox-relay.<you>.workers.dev`:
+
+   ```sh
+   npx wrangler deploy
+   ```
+
+### Connect
+
+```sh
+# Run the agent on your computer
+export HUSHBOX_RELAY_URL=hushbox-relay.<you>.workers.dev HUSHBOX_AGENT_TOKEN=$TOKEN
+hushbox agent
+# or put {"remote": {"url": "...", "agentToken": "..."}} in ~/.config/hushbox/config.json
+# To keep it running: deploy/com.hushbox.agent.plist (launchd, logs to ~/Library/Logs/hushbox-agent.log)
+
+# In claude.ai: Settings > Connectors > Add custom connector > https://<worker>/mcp
+```
+
+When you connect, the authorize page shows a 6-digit code and "Approve on your computer". Your computer shows a dialog (`Allow <client> to use hushbox? Code 123456`); check the code matches and choose Allow, or run `hushbox approve 123456`. Without a running agent the page tells you to start it. The secret card then appears in the chat on claude.ai and on your phone.
+
 ## Destinations
 
 Config lives in `~/.config/hushbox/config.json` (mode 0600):
