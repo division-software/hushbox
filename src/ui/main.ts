@@ -132,13 +132,15 @@ function cardMessages(boot: Boot) {
     },
     { id: "buttons", component: "Row", children: ["cancel", "save"], justify: "end" },
     { id: "cancel_t", component: "Text", text: "Cancel" },
-    { id: "cancel", component: "Button", child: "cancel_t", variant: "borderless", action: { event: { name: "cancel", context: {} } } },
-    { id: "save_t", component: "Text", text: "Save secret" },
+    { id: "cancel", component: "Button", child: "cancel_t", variant: "borderless", checks: [{ condition: { "@path": "/idle" } }], action: { event: { name: "cancel", context: {} } } },
+    { id: "save_t", component: "Text", text: { "@path": "/saveLabel" } },
     {
       id: "save",
       component: "Button",
       child: "save_t",
       variant: "primary",
+      // Disabled (and relabelled) while a save is in flight, so a tap gets instant feedback.
+      checks: [{ condition: { "@path": "/idle" }, message: "Saving…" }],
       // Deliberately no data in the context: the value never travels in an action.
       action: { event: { name: "save", context: {} } },
     },
@@ -153,7 +155,7 @@ function cardMessages(boot: Boot) {
       version: "1.0",
       updateDataModel: {
         surfaceId: SURFACE,
-        value: { secret: "", confirm: "", destination: [boot.selectedDestination], status: "" },
+        value: { secret: "", confirm: "", destination: [boot.selectedDestination], status: "", idle: true, saveLabel: "Save secret" },
       },
     },
   ];
@@ -184,8 +186,14 @@ function mount(boot: Boot, transport: Transport) {
     const s: any = processor.getSurface(SURFACE)?.dataModel.getSignal(path);
     return s?.peek ? s.peek() : s?.value;
   };
-  const setStatus = (t: string) =>
-    processor.processMessages([{ version: "1.0", updateDataModel: { surfaceId: SURFACE, path: "/status", value: t } } as any]);
+  const set = (path: string, value: unknown) =>
+    processor.processMessages([{ version: "1.0", updateDataModel: { surfaceId: SURFACE, path, value } } as any]);
+  const setStatus = (t: string) => set("/status", t);
+  const setBusy = (b: boolean) => {
+    busy = b;
+    set("/idle", !b);
+    set("/saveLabel", b ? "Saving…" : "Save secret");
+  };
 
   const processor = new MessageProcessor([basicCatalog], async (action) => {
     if (busy) return;
@@ -201,8 +209,8 @@ function mount(boot: Boot, transport: Transport) {
     if (boot.requireConfirmation && value !== String(read("/confirm") ?? "")) return setStatus("The two values don't match.");
     const sel = read("/destination");
     const destinationId = (Array.isArray(sel) ? sel[0] : sel) || boot.selectedDestination;
-    busy = true;
-    setStatus("Encrypting and saving…");
+    setBusy(true);
+    setStatus("Encrypting and saving… this can take up to a minute.");
     try {
       const payload = await encryptForServer(boot.publicKey, boot.requestId, value);
       value = "";
@@ -211,11 +219,11 @@ function mount(boot: Boot, transport: Transport) {
         const label = boot.destinations.find((d) => d.id === destinationId)?.label ?? destinationId;
         processor.processMessages(doneMessages(`✓ ${boot.name} saved`, `${label} · ${r.reference ?? ""}`) as any);
       } else {
-        busy = false;
+        setBusy(false);
         setStatus(`Not saved: ${r.error}. You can fix it and try again.`);
       }
     } catch (e) {
-      busy = false;
+      setBusy(false);
       setStatus(`Not saved: ${(e as Error).message}`);
     }
   });
