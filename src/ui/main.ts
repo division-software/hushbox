@@ -15,16 +15,20 @@ import { basicCatalog } from "@a2ui/web_core/catalogs/basic/v1";
 import { Context } from "@a2ui/lit";
 import { renderMarkdown } from "@a2ui/markdown-it";
 import { ContextProvider } from "@lit/context";
-import { App } from "@modelcontextprotocol/ext-apps";
+import { App, applyDocumentTheme, applyHostFonts, applyHostStyleVariables } from "@modelcontextprotocol/ext-apps";
 import { encryptForServer, type EncryptedPayload } from "../crypto.js";
-import type { BootInfo } from "../requests.js";
+import type { BootInfo, RequestStatus } from "../requests.js";
 
 type Boot = BootInfo & { mode?: string; transport?: "http" };
 
 interface Transport {
   submit(destinationId: string, payload: EncryptedPayload): Promise<{ ok: boolean; error?: string; reference?: string }>;
   cancel(): Promise<void>;
+  /** Current state; with waitMs > 0 it long-polls until the state changes or the time is up. */
+  status(waitMs: number): Promise<RequestStatus>;
 }
+
+let stopped = false; // set on app teardown so the poll loop ends
 
 const SURFACE = "hushbox";
 const root = document.getElementById("app")!;
@@ -52,6 +56,7 @@ function httpTransport(boot: Boot): Transport {
     async cancel() {
       await post("/cancel", { token });
     },
+    status: (waitMs) => fetch(`/r/${boot.requestId}/status?waitMs=${waitMs}`).then((r) => r.json()),
   };
 }
 
@@ -68,6 +73,10 @@ function appTransport(app: App, boot: Boot, token: string): Transport {
     async cancel() {
       await app.callServerTool({ name: "cancel_secret_request", arguments: { requestId: boot.requestId, token } });
     },
+    async status(waitMs) {
+      const r: any = await app.callServerTool({ name: "secret_request_status", arguments: { requestId: boot.requestId, waitMs } });
+      return (r?.structuredContent ?? { state: "unknown" }) as RequestStatus;
+    },
   };
 }
 
@@ -78,7 +87,7 @@ function cardMessages(boot: Boot) {
   const children = ["title"];
   const components: any[] = [
     { id: "root", component: "Card", child: "col" },
-    { id: "title", component: "Text", text: `### 🔑 ${boot.name}`, variant: "body" },
+    { id: "title", component: "Text", text: `**${boot.name}**`, variant: "body" },
   ];
   if (boot.description) {
     children.push("desc");
@@ -161,8 +170,9 @@ function cardMessages(boot: Boot) {
   ];
 }
 
-function doneMessages(title: string, detail: string) {
+function doneMessages(title: string, detail: string, create = false) {
   return [
+    ...(create ? [{ version: "1.0", createSurface: { surfaceId: SURFACE, catalogId: basicCatalog.id } }] : []),
     {
       version: "1.0",
       updateComponents: {
@@ -170,7 +180,7 @@ function doneMessages(title: string, detail: string) {
         components: [
           { id: "root", component: "Card", child: "col" },
           { id: "col", component: "Column", children: ["title", "detail"] },
-          { id: "title", component: "Text", text: `### ${title}`, variant: "body" },
+          { id: "title", component: "Text", text: `**${title}**`, variant: "body" },
           { id: "detail", component: "Text", text: detail, variant: "caption" },
         ],
       },
@@ -180,8 +190,20 @@ function doneMessages(title: string, detail: string) {
   ];
 }
 
-function mount(boot: Boot, transport: Transport) {
+/** Title and detail for a finished request. */
+function describeDone(boot: Boot, st: RequestStatus): [string, string] {
+  if (st.state === "stored" && st.outcome.status === "stored") {
+    const o = st.outcome;
+    return [`✓ ${boot.name} saved`, `${boot.destinations.find((d) => d.id === o.destination)?.label ?? o.destination} · ${o.reference}`];
+  }
+  if (st.state === "cancelled") return ["Cancelled", `${boot.name} was not saved.`];
+  if (st.state === "expired") return ["Expired", `The request for ${boot.name} timed out. Ask the agent again.`];
+  return ["This request is no longer active.", ""];
+}
+
+function mount(boot: Boot, transport: Transport, opts: { done?: [string, string]; onDone?: (text: string) => void } = {}) {
   let busy = false;
+  let finished = false;
   const read = (path: string) => {
     const s: any = processor.getSurface(SURFACE)?.dataModel.getSignal(path);
     return s?.peek ? s.peek() : s?.value;
@@ -200,7 +222,9 @@ function mount(boot: Boot, transport: Transport) {
     if (action.name === "cancel") {
       busy = true;
       await transport.cancel().catch(() => undefined);
+      finished = true;
       processor.processMessages(doneMessages("Cancelled", `${boot.name} was not saved.`) as any);
+      opts.onDone?.(`The user cancelled entering ${boot.name}.`);
       return;
     }
     if (action.name !== "save") return;
@@ -217,7 +241,9 @@ function mount(boot: Boot, transport: Transport) {
       const r = await transport.submit(destinationId, payload);
       if (r.ok) {
         const label = boot.destinations.find((d) => d.id === destinationId)?.label ?? destinationId;
+        finished = true;
         processor.processMessages(doneMessages(`✓ ${boot.name} saved`, `${label} · ${r.reference ?? ""}`) as any);
+        opts.onDone?.(`${boot.name} was stored in ${label} (${r.reference ?? "no reference"}). The value was not shared with you.`);
       } else {
         setBusy(false);
         setStatus(`Not saved: ${r.error}. You can fix it and try again.`);
@@ -233,7 +259,41 @@ function mount(boot: Boot, transport: Transport) {
     el.surface = surface;
     root.replaceChildren(el);
   });
+  if (opts.done) {
+    processor.processMessages(doneMessages(opts.done[0], opts.done[1], true) as any);
+    return;
+  }
   processor.processMessages(cardMessages(boot) as any);
+
+  // Live: if the request finishes elsewhere (other device, expiry, the model), switch to the done state.
+  (async () => {
+    while (!finished && !stopped) {
+      try {
+        const st = await transport.status(25_000);
+        if (finished || stopped) return;
+        if (st.state !== "pending") {
+          finished = true;
+          processor.processMessages(doneMessages(...describeDone(boot, st)) as any);
+          return;
+        }
+      } catch {
+        await new Promise((r) => setTimeout(r, 5000)); // back off, don't spin
+      }
+    }
+  })();
+}
+
+/** Decide what to show first: done state if the request already finished, else the input card. */
+async function start(boot: Boot, transport: Transport, onDone?: (text: string) => void, canSubmit = true) {
+  const expired = Date.parse(boot.expiresAt) < Date.now();
+  if (expired) return mount(boot, transport, { done: describeDone(boot, { state: "expired", outcome: { status: "expired", name: boot.name } }) });
+  status("Loading…");
+  const st = await transport.status(0).catch((): RequestStatus => ({ state: "pending" }));
+  if (st.state === "pending" && !canSubmit)
+    // A reloaded card may come back without its one-time token, so it can show state but not take input.
+    return mount(boot, transport, { done: [`Still waiting for ${boot.name}`, "Ask Claude to show a new card to enter it."] });
+  if (st.state === "pending") return mount(boot, transport, { onDone });
+  mount(boot, transport, { done: describeDone(boot, st) });
 }
 
 /* --------------------------------------------------------------- bootstrap */
@@ -241,7 +301,7 @@ function mount(boot: Boot, transport: Transport) {
 const httpBoot = (window as any).__HUSHBOX_BOOT__ as Boot | undefined;
 if (httpBoot) {
   document.documentElement.classList.add("standalone");
-  mount(httpBoot, httpTransport(httpBoot));
+  start(httpBoot, httpTransport(httpBoot));
 } else {
   status("Waiting for the request…");
   const app = new App({ name: "hushbox", version: "0.1.0" }, {}, { autoResize: true });
@@ -249,17 +309,29 @@ if (httpBoot) {
     const boot = params?.structuredContent as Boot | undefined;
     const token = params?._meta?.["hushbox/uiToken"] as string | undefined;
     if (!boot?.requestId) return;
-    if (boot.mode !== "chat" || !token) {
+    if (boot.mode !== "chat") {
       status(`${boot.name ?? "The secret"} is being collected outside the chat (system dialog or browser).`);
       return;
     }
-    mount(boot, appTransport(app, boot, token));
+    start(
+      boot,
+      appTransport(app, boot, token ?? ""),
+      (t) => app.updateModelContext({ content: [{ type: "text", text: t }] }).catch(() => undefined),
+      !!token,
+    );
   };
-  app.onhostcontextchanged = (ctx: any) => {
-    if (ctx?.theme) document.documentElement.dataset.theme = ctx.theme;
+  app.onteardown = async () => {
+    stopped = true;
+    return {};
   };
-  app.connect().then(() => {
-    const t = (app.getHostContext() as any)?.theme;
-    if (t) document.documentElement.dataset.theme = t;
-  });
+  const applyHost = (ctx: any) => {
+    if (ctx?.theme) {
+      document.documentElement.dataset.theme = ctx.theme;
+      applyDocumentTheme(ctx.theme);
+    }
+    if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
+    if (ctx?.styles?.css?.fonts) applyHostFonts(ctx.styles.css.fonts);
+  };
+  app.onhostcontextchanged = applyHost;
+  app.connect().then(() => applyHost(app.getHostContext()));
 }

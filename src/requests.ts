@@ -10,6 +10,11 @@ export type Outcome =
   | { status: "cancelled"; name: string }
   | { status: "expired"; name: string };
 
+export type RequestStatus =
+  | { state: "pending" }
+  | { state: "stored" | "cancelled" | "expired"; outcome: Outcome }
+  | { state: "unknown" };
+
 /** Everything the input UI needs. Contains nothing secret, so it is safe for the model to see. */
 export interface BootInfo {
   requestId: string;
@@ -38,6 +43,8 @@ interface Pending {
 
 export class RequestManager {
   private pending = new Map<string, Pending>();
+  // shortcut: finished outcomes (no key material) live in memory only, last 500; an agent restart makes them "unknown". Persist if that matters.
+  private finished = new Map<string, Outcome>();
   constructor(private cfg: Config) {}
 
   get config() {
@@ -156,6 +163,8 @@ export class RequestManager {
 
   /** Resolve with the outcome, or null if still pending after timeoutMs. */
   wait(requestId: string, timeoutMs: number): Promise<Outcome | null> {
+    const done0 = this.finished.get(requestId);
+    if (done0) return Promise.resolve(done0);
     const p = this.pending.get(requestId);
     if (!p) return Promise.reject(new Error("Unknown or expired requestId."));
     if (p.outcome) return Promise.resolve(p.outcome);
@@ -172,6 +181,24 @@ export class RequestManager {
     });
   }
 
+  status(requestId: string): RequestStatus {
+    const f = this.finished.get(requestId);
+    if (f) return { state: f.status, outcome: f };
+    const p = this.pending.get(requestId);
+    if (!p) return { state: "unknown" };
+    if (Date.now() > Date.parse(p.boot.expiresAt)) return { state: "expired", outcome: { status: "expired", name: p.boot.name } };
+    return { state: "pending" };
+  }
+
+  /** Known to this manager, finished or not (for wait_for_secret). */
+  has(requestId: string) {
+    return this.pending.has(requestId) || this.finished.has(requestId);
+  }
+
+  nameOf(requestId: string) {
+    return this.pending.get(requestId)?.boot.name ?? this.finished.get(requestId)?.name;
+  }
+
   lastError(requestId: string) {
     return this.pending.get(requestId)?.lastError;
   }
@@ -180,6 +207,8 @@ export class RequestManager {
     const p = this.pending.get(requestId);
     if (!p || p.outcome) return;
     p.outcome = outcome;
+    this.finished.set(requestId, outcome);
+    if (this.finished.size > 500) this.finished.delete(this.finished.keys().next().value!);
     clearTimeout(p.timer);
     for (const w of p.waiters) w(outcome);
     p.waiters = [];

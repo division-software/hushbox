@@ -252,9 +252,9 @@ export function createHushboxServer(cfg: Config, opts: ServerOptions = {}) {
       annotations: { readOnlyHint: true },
     },
     async ({ requestId }: { requestId: string }) => {
-      const p = manager.get(requestId);
-      if (!p) return { ...text("Unknown or expired requestId."), isError: true };
-      return finishOrPending(requestId, p.boot.name);
+      const name = manager.nameOf(requestId);
+      if (!name) return { ...text("Unknown or expired requestId."), isError: true };
+      return finishOrPending(requestId, name);
     },
   );
 
@@ -280,6 +280,24 @@ export function createHushboxServer(cfg: Config, opts: ServerOptions = {}) {
       } catch (err) {
         return { ...text((err as Error).message), structuredContent: { ok: false, error: (err as Error).message }, isError: true };
       }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "secret_request_status",
+    {
+      title: "Secret request status (UI only)",
+      description: "Called by the masked input card to show the current state. Not for the model.",
+      inputSchema: { requestId: z.string().uuid(), waitMs: z.number().int().min(0).max(25_000).optional() },
+      annotations: { readOnlyHint: true },
+      _meta: { ui: { resourceUri: UI_URI, visibility: ["app"] } },
+    },
+    async (a: { requestId: string; waitMs?: number }) => {
+      // No token: only non-secret metadata the model already sees is returned.
+      if (a.waitMs && manager.status(a.requestId).state === "pending") await manager.wait(a.requestId, a.waitMs).catch(() => null);
+      const st = manager.status(a.requestId);
+      return { ...text(st.state), structuredContent: { ...st } };
     },
   );
 

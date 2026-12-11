@@ -207,3 +207,30 @@ test("local page: serves the card, guards host/token, stores encrypted submit", 
   assert.equal(again.status, 400, "single use");
   page.close();
 });
+
+test("RequestManager.status: pending, stored, cancelled, unknown, and outcomes survive the pending record", async () => {
+  const m = new RequestManager(cfg());
+  assert.deepEqual(m.status("00000000-0000-0000-0000-000000000000"), { state: "unknown" });
+
+  const a = await m.create({ name: "A_KEY", destination: "env" });
+  assert.deepEqual(m.status(a.boot.requestId), { state: "pending" });
+  await m.submitPlain(a.boot.requestId, "env", "v1");
+  const st = m.status(a.boot.requestId);
+  assert.equal(st.state, "stored");
+  assert.equal(st.outcome.name, "A_KEY");
+  assert.ok(!JSON.stringify(st).includes("v1"));
+
+  const b = await m.create({ name: "B_KEY" });
+  m.cancel(b.boot.requestId);
+  assert.equal(m.status(b.boot.requestId).state, "cancelled");
+
+  // Drop the pending record (what the 10-minute cleanup does): status and wait still answer.
+  m.pending.delete(a.boot.requestId);
+  assert.equal(m.status(a.boot.requestId).state, "stored");
+  assert.equal((await m.wait(a.boot.requestId, 10)).status, "stored");
+
+  // Past expiry counts as expired even before the timer fires.
+  const c = await m.create({ name: "C_KEY" });
+  m.pending.get(c.boot.requestId).boot.expiresAt = new Date(Date.now() - 1000).toISOString();
+  assert.equal(m.status(c.boot.requestId).state, "expired");
+});

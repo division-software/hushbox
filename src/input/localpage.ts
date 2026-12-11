@@ -65,9 +65,14 @@ export class LocalPage {
     if (!okHosts.includes(req.headers.host ?? "")) return this.send(res, 421, "bad host");
 
     const url = new URL(req.url ?? "/", `http://127.0.0.1:${this.port}`);
-    const m = url.pathname.match(/^\/r\/([0-9a-f-]{36})(\/submit|\/cancel)?$/);
+    const m = url.pathname.match(/^\/r\/([0-9a-f-]{36})(\/submit|\/cancel|\/status)?$/);
     if (!m) return this.send(res, 404, "not found");
     const [, id, action] = m;
+    if (req.method === "GET" && action === "/status") {
+      const wait = Math.min(Number(url.searchParams.get("waitMs")) || 0, 25_000);
+      if (wait && this.manager.status(id).state === "pending") await this.manager.wait(id, wait).catch(() => null);
+      return this.send(res, 200, JSON.stringify(this.manager.status(id)), "application/json");
+    }
     const pending = this.manager.get(id);
     if (!pending) return this.send(res, 410, "This request has expired. Ask the agent again.");
 

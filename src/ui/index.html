@@ -6,55 +6,44 @@
 <meta name="referrer" content="no-referrer" />
 <title>hushbox · enter secret</title>
 <style>
+  /* Fallback palette (standalone page / hosts without style variables). */
   :root {
     color-scheme: light dark;
-    --a2ui-color-primary: #3d5afe;
-    --a2ui-color-primary-hover: #304ffe;
-    --a2ui-color-on-primary: #fff;
-    --a2ui-color-surface: #ffffff;
-    --a2ui-color-on-surface: #1b1c1f;
-    --a2ui-color-on-background: #1b1c1f;
-    --a2ui-text-color-text: #1b1c1f;
-    --a2ui-text-caption-color: #5f6368;
-    --a2ui-color-input: #f6f7f9;
-    --a2ui-color-on-input: #1b1c1f;
-    --a2ui-color-border: #dcdfe4;
-    --a2ui-border-radius: 12px;
-    --a2ui-textfield-border-radius: 10px;
-    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --hb-bg: #ffffff; --hb-bg2: #f6f7f9; --hb-text: #1b1c1f; --hb-text2: #5f6368; --hb-border: #dcdfe4;
   }
   :root[data-theme="dark"] {
-    --a2ui-color-primary: #8c9eff;
-    --a2ui-color-primary-hover: #a3b1ff;
-    --a2ui-color-on-primary: #0b0d17;
-    --a2ui-color-surface: #1f2023;
-    --a2ui-color-on-surface: #eceef1;
-    --a2ui-color-on-background: #eceef1;
-    --a2ui-text-color-text: #eceef1;
-    --a2ui-text-caption-color: #a2a7b0;
-    --a2ui-color-input: #2a2c30;
-    --a2ui-color-on-input: #eceef1;
-    --a2ui-color-border: #3a3d42;
+    --hb-bg: #1f2023; --hb-bg2: #2a2c30; --hb-text: #eceef1; --hb-text2: #a2a7b0; --hb-border: #3a3d42;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
-      --a2ui-color-primary: #8c9eff;
-      --a2ui-color-on-primary: #0b0d17;
-      --a2ui-color-surface: #1f2023;
-      --a2ui-color-on-surface: #eceef1;
-      --a2ui-color-on-background: #eceef1;
-      --a2ui-text-color-text: #eceef1;
-      --a2ui-text-caption-color: #a2a7b0;
-      --a2ui-color-input: #2a2c30;
-      --a2ui-color-on-input: #eceef1;
-      --a2ui-color-border: #3a3d42;
+      --hb-bg: #1f2023; --hb-bg2: #2a2c30; --hb-text: #eceef1; --hb-text2: #a2a7b0; --hb-border: #3a3d42;
     }
   }
+  /* Map A2UI onto host variables (--color-*, --font-*, --border-radius-*) with the fallbacks above. */
+  :root {
+    --a2ui-color-surface: var(--color-background-primary, var(--hb-bg));
+    --a2ui-color-on-surface: var(--color-text-primary, var(--hb-text));
+    --a2ui-color-on-background: var(--color-text-primary, var(--hb-text));
+    --a2ui-text-color-text: var(--color-text-primary, var(--hb-text));
+    --a2ui-text-caption-color: var(--color-text-secondary, var(--hb-text2));
+    --a2ui-color-input: var(--color-background-secondary, var(--hb-bg2));
+    --a2ui-color-on-input: var(--color-text-primary, var(--hb-text));
+    --a2ui-color-border: var(--color-border-primary, var(--hb-border));
+    /* Neutral inverse primary button, like Claude's. */
+    --a2ui-color-primary: var(--color-text-primary, var(--hb-text));
+    --a2ui-color-primary-hover: var(--color-text-secondary, var(--hb-text2));
+    --a2ui-color-on-primary: var(--color-background-primary, var(--hb-bg));
+    --a2ui-border-radius: var(--border-radius-lg, 12px);
+    --a2ui-textfield-border-radius: var(--border-radius-md, 8px);
+    --a2ui-card-box-shadow: none;
+    --a2ui-card-border: 1px solid var(--color-border-primary, var(--hb-border));
+    --a2ui-font-size-xl: 1rem; --a2ui-font-size-l: 1rem; --a2ui-font-size-m: 0.9375rem;
+    font-family: var(--font-sans, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif);
+  }
+  :root[data-theme="dark"].standalone body, .standalone body { background: var(--hb-bg2); }
   html, body { margin: 0; background: transparent; }
   #app { max-width: 520px; }
-  .standalone body { background: #eef0f4; min-height: 100vh; display: grid; place-items: center; }
-  :root[data-theme="dark"].standalone body { background: #121316; }
-  @media (prefers-color-scheme: dark) { :root.standalone:not([data-theme="light"]) body { background: #121316; } }
+  .standalone body { min-height: 100vh; display: grid; place-items: center; }
   .standalone #app { width: min(520px, 92vw); }
   .hb-status { font-size: 14px; color: var(--a2ui-text-caption-color); padding: 12px 4px; }
 </style>
