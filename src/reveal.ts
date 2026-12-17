@@ -109,17 +109,23 @@ export class RevealManager {
     private approveOnDevice: (prompt: string) => Promise<boolean> = defaultDeviceApproval,
   ) {}
 
-  /** Where a name can be revealed from, or a user-facing reason it can't. */
-  resolve(name: string, destination?: string): { destId: string; reference?: string } {
+  /**
+   * Where a name can be revealed from, or a user-facing reason it can't.
+   * Order: the destination the agent named → where hushbox last stored it →
+   * a lookup in each destination allowed for reveal (default destination first),
+   * so secrets saved outside hushbox are found too.
+   */
+  async resolve(name: string, destination?: string): Promise<{ destId: string; reference?: string }> {
     const r = this.cfg.reveal;
     if (!r.enabled) throw new Error("Showing secrets is turned off. The user can turn it on in a terminal with `hushbox reveal setup`.");
     if (r.approval === "pin" && !r.pinHash) throw new Error("No hushbox PIN is set. The user can set one with `hushbox reveal setup`.");
     assertSecretName(name);
     const entries = readIndex().filter((e) => e.name === name && (!destination || e.destination === destination));
     const latest = entries.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
-    const destId = destination ?? latest?.destination;
+    let destId: string | undefined = destination ?? latest?.destination;
+    if (!destId) destId = await this.find(name);
     if (!destId) {
-      throw new Error(`hushbox has no record of ${name}. Pass the destination it is stored in (see list_secret_destinations).`);
+      throw new Error(`${name} wasn't found in ${r.destinations.join(", ")} (the destinations allowed for showing).`);
     }
     const dest = this.cfg.destinations[destId];
     if (!dest) throw new Error(`Unknown destination "${destId}".`);
@@ -128,8 +134,27 @@ export class RevealManager {
     return { destId, reference: latest?.reference };
   }
 
+  /** Look the name up in the reveal-allowed destinations; the value read is discarded. */
+  private async find(name: string): Promise<string | undefined> {
+    const allowed = this.cfg.reveal.destinations;
+    const order = [this.cfg.defaultDestination, ...allowed].filter((id, i, a) => allowed.includes(id) && a.indexOf(id) === i);
+    for (const id of order) {
+      const dest = this.cfg.destinations[id];
+      if (!dest || !canRead(dest)) continue;
+      try {
+        let v = await readSecret(dest, name);
+        const found = v.length > 0;
+        v = "";
+        if (found) return id;
+      } catch {
+        /* not there */
+      }
+    }
+    return undefined;
+  }
+
   async create(args: { name: string; destination?: string; envFile?: string }) {
-    const { destId, reference } = this.resolve(args.name, args.destination);
+    const { destId, reference } = await this.resolve(args.name, args.destination);
     const { privateKey, publicKeyB64 } = await generateKeyPair();
     const requestId = randomUUID();
     const boot: RevealBoot = {

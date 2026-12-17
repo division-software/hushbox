@@ -335,7 +335,7 @@ export function createHushboxServer(cfg: Config, opts: ServerOptions = {}) {
         "Use it only when the user asks to see or copy a secret. You never receive the value. Fails if the user hasn't turned showing secrets on.",
       inputSchema: {
         name: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/).describe("The secret's name, e.g. STRIPE_SECRET_KEY."),
-        destination: z.string().optional().describe("Destination id it is stored in. Omit to use where hushbox last stored it."),
+        destination: z.string().optional().describe("Destination id it is stored in. Usually omit: hushbox finds it (where it last stored it, else a lookup in the destinations allowed for showing)."),
         envFile: z.string().optional().describe("dotenv destinations only: the project .env it was written to."),
       },
       annotations: { readOnlyHint: true, openWorldHint: false },

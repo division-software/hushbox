@@ -34,7 +34,7 @@ const cfg = (reveal = {}) =>
         type: "command",
         command: "sh",
         args: ["-c", "cat > /dev/null"],
-        readArgs: ["-c", `printf '%s\\n' "export {name}='a'\\''b c'"`],
+        readArgs: ["-c", `[ "{name}" = TOK ] && printf '%s\\n' "export {name}='a'\\''b c'"`],
         readOutput: "export",
       },
     },
@@ -145,10 +145,20 @@ test("policy: off by default, per-destination opt-in, needs a PIN", async () => 
   assert.match(r2.content[0].text, /isn't allowed/);
   const r3 = await c.callTool({ name: "show_secret", arguments: { name: "NEVER_STORED" } });
   assert.equal(r3.isError, true);
+  assert.match(r3.content[0].text, /wasn't found/);
 
   const nopin = await connect(cfg({ pinHash: undefined }));
   const r4 = await nopin.callTool({ name: "show_secret", arguments: { name: "API_KEY" } });
   assert.match(r4.content[0].text, /No hushbox PIN/);
+});
+
+test("finds a secret stored outside hushbox without being told where", async () => {
+  const { appendFileSync } = await import("node:fs");
+  appendFileSync(join(dir, "main.env"), "MANUAL_KEY=hand-written\n");
+  const c = await connect(cfg());
+  const r = await c.callTool({ name: "show_secret", arguments: { name: "MANUAL_KEY" } });
+  assert.equal(r.isError, undefined);
+  assert.equal(r.structuredContent.destinationId, "env");
 });
 
 test("device approval mode uses the on-device dialog", async () => {
