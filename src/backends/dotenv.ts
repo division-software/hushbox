@@ -34,19 +34,19 @@ export function upsertEnv(text: string, name: string, value: string): { text: st
 }
 
 /** Inverse of quoteEnvValue, plus single-quoted values. */
-export function unquoteEnvValue(raw: string): string {
+export function unquoteEnvValue(raw: string, stripComment = true): string {
   const v = raw.trim();
   if (v.startsWith('"') && v.endsWith('"') && v.length >= 2) {
     return v.slice(1, -1).replace(/\\(.)/g, (_m, c: string) => (c === "n" ? "\n" : c === "r" ? "\r" : c));
   }
   if (v.startsWith("'") && v.endsWith("'") && v.length >= 2) return v.slice(1, -1).replace(/'\\''/g, "'");
-  return v.replace(/\s+#.*$/, "");
+  return stripComment ? v.replace(/\s+#.*$/, "") : v;
 }
 
-export function readEnvValue(text: string, name: string): string | undefined {
+export function readEnvValue(text: string, name: string, stripComment = true): string | undefined {
   const re = new RegExp(`^\\s*(?:export\\s+)?${name}\\s*=(.*)$`, "m");
   const m = text.match(re);
-  return m ? unquoteEnvValue(m[1]) : undefined;
+  return m ? unquoteEnvValue(m[1], stripComment) : undefined;
 }
 
 function resolveTarget(dest: D, override?: string): string {

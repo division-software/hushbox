@@ -29,11 +29,12 @@ const cfg = (reveal = {}) =>
     destinations: {
       env: { type: "dotenv", path: join(dir, "main.env") },
       hidden: { type: "dotenv", path: join(dir, "hidden.env") },
+      raw: { type: "command", command: "sh", args: ["-c", "cat > /dev/null"], readArgs: ["-c", "printf '%s\\n' 'export {name}=x #not-a-comment'"], readOutput: "export" },
       exp: {
         type: "command",
         command: "sh",
         args: ["-c", "cat > /dev/null"],
-        readArgs: ["-c", `printf "export {name}='a'\\\\''b c'\\n"`],
+        readArgs: ["-c", `printf '%s\\n' "export {name}='a'\\''b c'"`],
         readOutput: "export",
       },
     },
@@ -53,6 +54,7 @@ test("dotenv and command read back exactly what was stored", async () => {
   assert.equal(await readSecret(cfg().destinations.env, "API_KEY"), SECRET);
   assert.equal(readEnvValue(upsertEnv("", "X", "plain").text, "X"), "plain");
   assert.equal(await readSecret(cfg().destinations.exp, "TOK"), "a'b c");
+  assert.equal(await readSecret(cfg().destinations.raw, "TOK"), "x #not-a-comment");
 });
 
 async function connect(config) {

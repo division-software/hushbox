@@ -181,7 +181,9 @@ export const commandBackend: Backend<CMD> = {
     const r = await run(dest.command, dest.readArgs.map((a) => fill(a, { name, description: "" })), { timeoutMs: 60_000 });
     if (r.code !== 0) throw new Error(`${dest.command} exited ${r.code} while reading ${name}.`);
     if (dest.readOutput === "export") {
-      const v = readEnvValue(r.stdout, name) ?? readEnvValue(r.stdout, r.stdout.match(/^\s*(?:export\s+)?([A-Za-z_]\w*)=/m)?.[1] ?? "");
+      // CLI output, not a file: an unquoted value may legitimately contain " #".
+      const env = r.stdout.match(/^\s*(?:export\s+)?([A-Za-z_]\w*)=/m)?.[1] ?? "";
+      const v = readEnvValue(r.stdout, name, false) ?? readEnvValue(r.stdout, env, false);
       if (v === undefined) throw new Error(`Couldn't parse ${dest.command} output for ${name}.`);
       return v;
     }
