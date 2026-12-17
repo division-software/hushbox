@@ -29,23 +29,30 @@ The card is built with [A2UI](https://a2ui.org). Its declarative format has an `
 
 Every request can go to a different place. If the agent doesn't name a destination, the card shows chips so you can pick one (configurable).
 
+The card keeps up with the request. Save disables itself and shows progress while the value is encrypted and stored. The card updates live if you save or cancel somewhere else, and when you come back to an old chat it shows what happened (saved, cancelled, expired) instead of an empty box. It uses the host's fonts and colours, so it looks like part of the app.
+
 ## Install
 
+hushbox isn't on npm yet. Install it from source (Node 20+):
+
 ```bash
-npx hushbox init
+git clone https://github.com/division-software/hushbox && cd hushbox
+npm install && npm run build
+npm link            # puts `hushbox` on your PATH
+hushbox init
 ```
 
 The wizard detects what you have (`op`, `bw`, `vault`, `security`, `secret-tool`, your own CLIs), asks which destinations to enable and which is the default, when to show the picker and how the box should appear, then adds itself to **Claude Desktop** and/or **Claude Code**.
 
-Manual setup:
+Manual setup (use the full path to your clone):
 
 ```bash
-claude mcp add --scope user hushbox -- npx -y hushbox@latest serve
+claude mcp add --scope user hushbox -- node /path/to/hushbox/dist/cli.js serve
 ```
 
 ```json
 // claude_desktop_config.json
-{ "mcpServers": { "hushbox": { "command": "npx", "args": ["-y", "hushbox@latest", "serve"] } } }
+{ "mcpServers": { "hushbox": { "command": "node", "args": ["/path/to/hushbox/dist/cli.js", "serve"] } } }
 ```
 
 ## Use from claude.ai and your phone
@@ -117,10 +124,13 @@ When you connect, the authorize page shows a 6-digit code and "Approve on your c
 
 Ask Claude *"show me my Stripe key"* and it calls `show_secret`. You get a card where **you** can see the value, toggle it hidden or shown, and copy it. Claude never gets it.
 
+It also finds secrets that hushbox didn't store. If a name isn't in hushbox's index, it looks in the destinations you allowed for showing, starting with the default.
+
 <p align="center"><img src="docs/reveal-card.png" width="460" alt="hushbox reveal card showing a value with Copy and Hide, auto-hiding in 29 s"></p>
 
 ```bash
 hushbox reveal setup     # pick which destinations may be shown, set your hushbox PIN
+                         # (or non-interactive: --destinations a,b --approval pin|device --pin-stdin --auto-hide 30)
 hushbox reveal log       # who asked for what (names only)
 hushbox reveal unlock    # clear a wrong-PIN lockout
 hushbox reveal off
@@ -176,14 +186,15 @@ Secrets are never passed as command-line arguments, so they don't show up in `ps
 
 | Tool | Purpose |
 |---|---|
-| `request_secret(name, description?, destination?, envFile?)` | Ask the user for one secret. Returns where it was stored, or a `requestId` to wait on |
+| `request_secret(name, description?, destination?, envFile?, keyboard?)` | Ask the user for one secret. Returns where it was stored, or a `requestId` to wait on |
 | `wait_for_secret(requestId)` | Wait (≤100 s per call) for the chat card to be submitted |
 | `list_secret_destinations()` | What's configured and the default |
 | `list_stored_secrets()` | Names → references stored via hushbox (from a local index; no values) |
+| `show_secret(name, destination?, envFile?)` | Open a card where the user can see a stored secret after entering their PIN (opt-in, see above) |
 
-`submit_secret` and `cancel_secret_request` are **app-only** (`visibility: ["app"]`): only the card can call them, not the model.
+`submit_secret`, `cancel_secret_request`, `secret_request_status`, `reveal_secret_value` and `reveal_status` are **app-only** (`visibility: ["app"]`): only the card can call them, not the model.
 
-There is deliberately **no `get_secret` tool**. `show_secret(name, destination?)` only opens a card. The value goes to the card after your PIN and never to the model (see above).
+There is deliberately **no `get_secret` tool**. `show_secret` only opens a card. The value goes to the card after your PIN and never to the model.
 
 ## CLI
 
@@ -194,6 +205,9 @@ hushbox list                 what's stored where (names only)
 hushbox doctor               check each destination is reachable / unlocked
 hushbox install              add to Claude Desktop / Claude Code
 hushbox serve                MCP server on stdio
+hushbox agent                connect to your relay (remote mode)
+hushbox approve CODE         approve a claude.ai / phone connection
+hushbox reveal setup|off|unlock|log   showing stored secrets (opt-in)
 ```
 
 ## Security model
@@ -207,9 +221,9 @@ See [SECURITY.md](SECURITY.md). In short:
 
 ## Roadmap
 
-- Remote relay for web-only sessions: register a device's public key, let a hosted MCP server relay ciphertext to the device agent (the encryption already supports this)
+- Publish to npm
 - Windows Credential Manager backend
-- Smaller card bundle (currently ~1.3 MB, mostly zod + A2UI core)
+- Smaller card bundle (currently ~1.4 MB, mostly zod + A2UI core)
 - `rotate_secret` / "is this set?" checks per backend
 
 ## Development

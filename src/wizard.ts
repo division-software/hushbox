@@ -1,5 +1,5 @@
 import { checkbox, confirm, input, select } from "@inquirer/prompts";
-import { existsSync, readFileSync, writeFileSync, mkdirSync, copyFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, copyFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { ConfigSchema, CONFIG_PATH, loadConfig, saveConfig, type Config, type Destination } from "./config.js";
@@ -216,7 +216,10 @@ export async function offerClientInstall(): Promise<void> {
 }
 
 function serverEntry() {
-  return { command: "npx", args: ["-y", "hushbox@latest", "serve"] };
+  const cli = realpathSync(process.argv[1]);
+  // Run via npx: keep it on npx. Run from a clone or global install: point at this copy.
+  if (cli.includes("/_npx/")) return { command: "npx", args: ["-y", "hushbox@latest", "serve"] };
+  return { command: process.execPath, args: [cli, "serve"] };
 }
 
 export function installDesktop() {
@@ -232,7 +235,7 @@ export async function installClaudeCode() {
   const e = serverEntry();
   const r = await run("claude", ["mcp", "add", "--scope", "user", "hushbox", "--", e.command, ...e.args]).catch(() => null);
   if (r?.code === 0) console.log("  ✓ Claude Code: added (user scope).");
-  else console.log("  ! Couldn't run `claude mcp add`. Run it yourself:\n    claude mcp add --scope user hushbox -- npx -y hushbox@latest serve");
+  else console.log(`  ! Couldn't run 'claude mcp add'. Run it yourself:\n    claude mcp add --scope user hushbox -- ${[e.command, ...e.args].join(" ")}`);
 }
 
 function printManual() {
