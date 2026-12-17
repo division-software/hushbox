@@ -25,6 +25,16 @@ export async function storeSecret(destId: string, dest: Destination, req: StoreR
   return result;
 }
 
+export async function readSecret(dest: Destination, name: string, opts?: { envFile?: string }): Promise<string> {
+  const b = backends[dest.type];
+  if (!b.read) throw new Error(`${dest.type} destinations can't be read back.`);
+  return b.read(dest, name, opts);
+}
+
+export function canRead(dest: Destination): boolean {
+  return Boolean(backends[dest.type].read) && (dest.type !== "command" || Boolean(dest.readArgs));
+}
+
 export function checkDestination(dest: Destination): Promise<CheckResult> {
   return backends[dest.type].check(dest);
 }

@@ -26,6 +26,11 @@ export const macKeychainBackend: Backend<Mac> = {
       note: `read with: security find-generic-password -s ${dest.service} -a ${req.name} -w`,
     };
   },
+  async read(dest, name) {
+    const r = await run("/usr/bin/security", ["find-generic-password", "-s", dest.service, "-a", name, "-w"]);
+    if (r.code !== 0) throw new Error(`${name} is not in the keychain (service ${dest.service}).`);
+    return r.stdout.replace(/\n$/, "");
+  },
   async check() {
     if (process.platform !== "darwin") return { ok: false, message: "not macOS" };
     return { ok: true, message: "login keychain" };
@@ -46,6 +51,11 @@ export const libsecretBackend: Backend<Lin> = {
       reference: `libsecret:${dest.service}/${req.name}`,
       note: `read with: secret-tool lookup service ${dest.service} account ${req.name}`,
     };
+  },
+  async read(dest, name) {
+    const r = await run("secret-tool", ["lookup", "service", dest.service, "account", name]);
+    if (r.code !== 0) throw new Error(`${name} is not in the keyring.`);
+    return r.stdout.replace(/\n$/, "");
   },
   async check() {
     return (await which("secret-tool"))

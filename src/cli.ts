@@ -15,6 +15,9 @@ Usage:
   hushbox set NAME [--to ID]   Enter a secret in this terminal (masked) and store it
   hushbox list                 Show what was stored where (names only)
   hushbox doctor               Check each destination is reachable
+  hushbox reveal setup         Let Claude show you stored secrets in a card (PIN-protected)
+  hushbox reveal off|unlock    Turn showing off / clear a wrong-PIN lockout
+  hushbox reveal log           Recent reveal requests (names only)
   hushbox install              Add the MCP server to Claude Desktop / Claude Code
 `;
 
@@ -45,6 +48,27 @@ async function main() {
       if (!idx.length) console.log("Nothing stored yet.");
       for (const e of idx) console.log(`${e.name}\t${e.reference}\t${e.updatedAt}`);
       return;
+    }
+    case "reveal": {
+      const sub = rest[0];
+      if (sub === "setup") return (await import("./wizard.js")).setupReveal();
+      if (sub === "unlock") {
+        (await import("./reveal.js")).resetRevealLock();
+        console.log("✓ Reveal lockout cleared.");
+        return;
+      }
+      if (sub === "off") {
+        const { saveConfig } = await import("./config.js");
+        const cfg = loadConfig();
+        saveConfig({ ...cfg, reveal: { ...cfg.reveal, enabled: false } });
+        console.log("✓ Showing secrets is off. Restart the hushbox server/agent to apply.");
+        return;
+      }
+      if (sub === "log") {
+        for (const l of (await import("./reveal.js")).readAudit(50)) console.log(l);
+        return;
+      }
+      throw new Error("Usage: hushbox reveal setup|off|unlock|log");
     }
     case "set":
       return setInteractive(rest);

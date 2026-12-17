@@ -33,6 +33,22 @@ export function upsertEnv(text: string, name: string, value: string): { text: st
   return { text: text + sepNl + line + "\n", replaced: false };
 }
 
+/** Inverse of quoteEnvValue, plus single-quoted values. */
+export function unquoteEnvValue(raw: string): string {
+  const v = raw.trim();
+  if (v.startsWith('"') && v.endsWith('"') && v.length >= 2) {
+    return v.slice(1, -1).replace(/\\(.)/g, (_m, c: string) => (c === "n" ? "\n" : c === "r" ? "\r" : c));
+  }
+  if (v.startsWith("'") && v.endsWith("'") && v.length >= 2) return v.slice(1, -1).replace(/'\\''/g, "'");
+  return v.replace(/\s+#.*$/, "");
+}
+
+export function readEnvValue(text: string, name: string): string | undefined {
+  const re = new RegExp(`^\\s*(?:export\\s+)?${name}\\s*=(.*)$`, "m");
+  const m = text.match(re);
+  return m ? unquoteEnvValue(m[1]) : undefined;
+}
+
 function resolveTarget(dest: D, override?: string): string {
   const base = resolve(expandHome(dest.path));
   if (!override) return base;
@@ -63,6 +79,13 @@ export const dotenvBackend: Backend<D> = {
     renameSync(tmp, file);
     chmodSync(file, 0o600);
     return { reference: `env:${file}#${req.name}`, note: replaced ? "replaced existing value" : "added" };
+  },
+  async read(dest, name, opts) {
+    const file = resolveTarget(dest, opts?.envFile);
+    if (!existsSync(file)) throw new Error(`${file} does not exist.`);
+    const v = readEnvValue(readFileSync(file, "utf8"), name);
+    if (v === undefined) throw new Error(`${name} is not in ${file}.`);
+    return v;
   },
   async check(dest) {
     const file = resolve(expandHome(dest.path));

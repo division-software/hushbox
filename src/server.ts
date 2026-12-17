@@ -36,7 +36,8 @@ export function createHushboxServer(cfg: Config, opts: ServerOptions = {}) {
       instructions:
         "hushbox collects secrets (API keys, tokens, passwords) from the user through a masked input and stores them in the user's chosen destination. " +
         "Whenever you need a secret, call request_secret instead of asking the user to paste it into the chat. You never receive the value: " +
-        "use the returned reference (an env var name in a .env file, a keychain item, an op:// reference, a vault path) in code and config.",
+        "use the returned reference (an env var name in a .env file, a keychain item, an op:// reference, a vault path) in code and config. " +
+        "If the user asks to see a stored secret, call show_secret: it shows the value to the user in a card, gated by their PIN; you never receive it.",
     },
   );
   const manager = opts.manager ?? new RequestManager(cfg);
@@ -97,9 +98,9 @@ export function createHushboxServer(cfg: Config, opts: ServerOptions = {}) {
     server,
     "Masked secret input",
     UI_URI,
-    { description: "A2UI card with a masked input; encrypts the value before it leaves the card." },
+    { description: "A2UI card: masked input (encrypts the value before it leaves the card) and PIN-gated reveal of stored secrets." },
     async () => ({
-      contents: [{ uri: UI_URI, mimeType: RESOURCE_MIME_TYPE, text: UI_HTML, _meta: { ui: { prefersBorder: false } } }],
+      contents: [{ uri: UI_URI, mimeType: RESOURCE_MIME_TYPE, text: UI_HTML, _meta: { ui: { prefersBorder: false, permissions: { clipboardWrite: {} } } } }],
     }),
   );
 
@@ -313,6 +314,94 @@ export function createHushboxServer(cfg: Config, opts: ServerOptions = {}) {
     async (a: { requestId: string; token: string }) => {
       if (manager.checkToken(a.requestId, a.token)) manager.cancel(a.requestId);
       return text("cancelled");
+    },
+  );
+
+  /* ------------------------------------------------------------ reveal */
+
+  const reveals = manager.reveals;
+
+  registerAppTool(
+    server,
+    "show_secret",
+    {
+      title: "Show a stored secret to the user",
+      description:
+        "Show the user a card where they can reveal (and copy) a secret stored via hushbox, after entering their hushbox PIN. " +
+        "Use it only when the user asks to see or copy a secret. You never receive the value. Fails if the user hasn't turned showing secrets on.",
+      inputSchema: {
+        name: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/).describe("The secret's name, e.g. STRIPE_SECRET_KEY."),
+        destination: z.string().optional().describe("Destination id it is stored in. Omit to use where hushbox last stored it."),
+        envFile: z.string().optional().describe("dotenv destinations only: the project .env it was written to."),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      _meta: { ui: { resourceUri: UI_URI, visibility: ["model"] } },
+    },
+    async (args: { name: string; destination?: string; envFile?: string }, ctx: any) => {
+      let created;
+      try {
+        created = await reveals.create(args);
+      } catch (err) {
+        return { ...text((err as Error).message), isError: true };
+      }
+      const { boot, uiToken } = created;
+      const method = await pickMethod(ctx);
+      const gate = boot.approval === "pin" ? "after they enter their hushbox PIN" : "after they approve it on their computer";
+      if (method === "chat") {
+        return {
+          ...text(`Showing a card where the user can reveal ${boot.name} (${boot.destinationLabel}) ${gate}. The value is not shared with you; don't ask for it.`),
+          structuredContent: { status: "awaiting_user", mode: "chat", ...boot },
+          _meta: { "hushbox/uiToken": uiToken },
+        };
+      }
+      if (opts.remote) return { ...text("This client can't render the hushbox card, so the secret can't be shown here."), isError: true };
+      // No card in this client (e.g. a terminal): same card on a private local page.
+      const url = await page.urlFor(boot.requestId, uiToken);
+      await page.open(url);
+      return {
+        ...text(`Opened a private page in the user's browser where they can reveal ${boot.name} ${gate}. The value is not shared with you.`),
+        structuredContent: { status: "awaiting_user", mode: "browser", ...boot },
+      };
+    },
+  );
+
+  registerAppTool(
+    server,
+    "reveal_secret_value",
+    {
+      title: "Reveal secret (UI only)",
+      description: "Called by the card after the user enters their PIN. Returns the value sealed to the card's key. Not for the model.",
+      inputSchema: {
+        requestId: z.string().uuid(),
+        token: z.string(),
+        uiPublicKey: z.string().max(200),
+        pin: z.object({ epk: z.string(), iv: z.string(), ct: z.string() }).optional(),
+      },
+      _meta: { ui: { resourceUri: UI_URI, visibility: ["app"] } },
+    },
+    async (a: { requestId: string; token: string; uiPublicKey: string; pin?: { epk: string; iv: string; ct: string } }) => {
+      try {
+        const sealed = await reveals.reveal({ ...a, client: opts.remote ? "remote" : "local" });
+        return { ...text("revealed"), structuredContent: { ok: true, sealed } };
+      } catch (err) {
+        return { ...text((err as Error).message), structuredContent: { ok: false, error: (err as Error).message }, isError: true };
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "reveal_status",
+    {
+      title: "Reveal card status (UI only)",
+      description: "Called by the reveal card to show whether it was already used. Not for the model.",
+      inputSchema: { requestId: z.string().uuid() },
+      annotations: { readOnlyHint: true },
+      _meta: { ui: { resourceUri: UI_URI, visibility: ["app"] } },
+    },
+    async (a: { requestId: string }) => {
+      const st = reveals.status(a.requestId);
+      return { ...text(st.state), structuredContent: { ...st } };
     },
   );
 

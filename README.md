@@ -113,6 +113,28 @@ hushbox agent
 
 When you connect, the authorize page shows a 6-digit code and "Approve on your computer". Your computer shows a dialog (`Allow <client> to use hushbox? Code 123456`); check the code matches and choose Allow, or run `hushbox approve 123456`. Without a running agent the page tells you to start it. The secret card then appears in the chat on claude.ai and on your phone.
 
+## Show a stored secret (opt-in)
+
+Ask Claude *"show me my Stripe key"* and it calls `show_secret`. You get a card where **you** can see the value, toggle it hidden or shown, and copy it. Claude never gets it.
+
+<p align="center"><img src="docs/reveal-card.png" width="460" alt="hushbox reveal card showing a value with Copy and Hide, auto-hiding in 29 s"></p>
+
+```bash
+hushbox reveal setup     # pick which destinations may be shown, set your hushbox PIN
+hushbox reveal log       # who asked for what (names only)
+hushbox reveal unlock    # clear a wrong-PIN lockout
+hushbox reveal off
+```
+
+- **Off by default**, and each destination has to be allowed separately.
+- **Every reveal needs your hushbox PIN**, typed in the card (it works from your phone), or an Allow/Deny dialog on your computer (`approval: "device"`). This matters because MCP hosts hide the card's tool from the model, but the server can't check that, so any connected client could call it directly. Without your PIN it gets nothing.
+- The PIN is checked on your device (scrypt hash) and travels encrypted. 5 wrong PINs lock reveals for 15 minutes.
+- The value is sealed to a key generated inside the card, so the relay and host logs only see ciphertext. It is decrypted only in the card, shown once per card, and wiped after `autoHideSeconds` (default 30).
+- Every request, denial and reveal is written to `~/.config/hushbox/audit.log` (names only).
+- Supported by `.env`, macOS Keychain, libsecret, 1Password (`op read`), Bitwarden, HashiCorp Vault, and command destinations that set `readArgs`. For `platform`: `"readArgs": ["export", "apps/hushbox", "{name}", "{name}"], "readOutput": "export"`.
+
+The input card also has a **Show/Hide** toggle, so you can check what you pasted before saving.
+
 ## Destinations
 
 Config lives in `~/.config/hushbox/config.json` (mode 0600):
@@ -161,7 +183,7 @@ Secrets are never passed as command-line arguments, so they don't show up in `ps
 
 `submit_secret` and `cancel_secret_request` are **app-only** (`visibility: ["app"]`): only the card can call them, not the model.
 
-There is deliberately **no `get_secret` tool.**
+There is deliberately **no `get_secret` tool**. `show_secret(name, destination?)` only opens a card. The value goes to the card after your PIN and never to the model (see above).
 
 ## CLI
 

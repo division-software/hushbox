@@ -57,6 +57,10 @@ export const DestinationSchema = z.discriminatedUnion("type", [
     secretEnvVar: z.string().default("HUSHBOX_SECRET"),
     /** How to describe where it went, e.g. "platform-vault:{name}". */
     reference: z.string().optional(),
+    /** Optional: args that print the stored value (for show_secret). `{name}` is substituted. */
+    readArgs: z.array(z.string()).optional(),
+    /** raw: stdout is the value. export: stdout is a shell line like `export NAME='value'`. */
+    readOutput: z.enum(["raw", "export"]).default("raw"),
   }),
 ]);
 
@@ -82,6 +86,23 @@ export const ConfigSchema = z.object({
   requireConfirmation: z.boolean().default(false),
   timeoutSeconds: z.number().int().min(30).max(3600).default(300),
   destinations: z.record(z.string(), DestinationSchema),
+  /**
+   * show_secret: reveal a stored value to the user in the card (never to the model).
+   * Off by default. Every reveal needs the hushbox PIN (checked on this device) or a
+   * native approval dialog here, because a connected client could call the card's
+   * tool directly — host-side "app only" visibility isn't enforced by the server.
+   */
+  reveal: z
+    .object({
+      enabled: z.boolean().default(false),
+      /** Destination ids that may be revealed. */
+      destinations: z.array(z.string()).default([]),
+      approval: z.enum(["pin", "device"]).default("pin"),
+      /** scrypt hash set by `hushbox reveal setup`. */
+      pinHash: z.string().optional(),
+      autoHideSeconds: z.number().int().min(5).max(300).default(30),
+    })
+    .default({ enabled: false, destinations: [], approval: "pin", autoHideSeconds: 30 }),
   /** Remote mode (`hushbox agent`): the relay Worker this machine connects out to. */
   remote: z
     .object({

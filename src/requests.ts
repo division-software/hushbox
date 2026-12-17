@@ -4,6 +4,7 @@ import { destinationLabel, type Config } from "./config.js";
 import { decryptFromUi, generateKeyPair, type EncryptedPayload } from "./crypto.js";
 import { storeSecret } from "./backends/index.js";
 import { assertSecretName, expandHome } from "./util.js";
+import { RevealManager } from "./reveal.js";
 
 export type Outcome =
   | { status: "stored"; name: string; destination: string; reference: string; note?: string }
@@ -45,7 +46,11 @@ export class RequestManager {
   private pending = new Map<string, Pending>();
   // shortcut: finished outcomes (no key material) live in memory only, last 500; an agent restart makes them "unknown". Persist if that matters.
   private finished = new Map<string, Outcome>();
-  constructor(private cfg: Config) {}
+  /** show_secret requests live next to input requests so remote mode shares them across per-request servers. */
+  readonly reveals: RevealManager;
+  constructor(private cfg: Config) {
+    this.reveals = new RevealManager(cfg);
+  }
 
   get config() {
     return this.cfg;

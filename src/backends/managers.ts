@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Destination } from "../config.js";
 import { fill, redact, run, which } from "../util.js";
 import type { Backend } from "./types.js";
+import { readEnvValue } from "./dotenv.js";
 
 type OP = Extract<Destination, { type: "1password" }>;
 type BW = Extract<Destination, { type: "bitwarden" }>;
@@ -58,6 +59,12 @@ export const onePasswordBackend: Backend<OP> = {
     if (r.code !== 0) throw new Error(`1Password create failed: ${redact(r.stderr, req.value)}`);
     return { reference: `op://${dest.vault}/${req.name}/${fieldId}`, note: "created item" };
   },
+  async read(dest, name) {
+    const field = dest.category === "Password" ? "password" : "credential";
+    const r = await run("op", opArgs(dest, "read", "--no-newline", `op://${dest.vault}/${name}/${field}`));
+    if (r.code !== 0) throw new Error(`op read failed: ${r.stderr.trim().slice(0, 200)}`);
+    return r.stdout;
+  },
   async check(dest) {
     if (!(await which("op"))) return { ok: false, message: "1Password CLI (op) not found" };
     const r = await run("op", opArgs(dest, "vault", "get", dest.vault, "--format", "json"), { timeoutMs: 20_000 });
@@ -99,6 +106,13 @@ export const bitwardenBackend: Backend<BW> = {
     await run("bw", ["sync"]);
     return { reference: `bitwarden:${req.name}`, note: "created item" };
   },
+  async read(_dest, name) {
+    const list = await run("bw", ["list", "items", "--search", name]);
+    if (list.code !== 0) throw new Error("bw list failed (is the vault unlocked and BW_SESSION set?)");
+    const item = (JSON.parse(list.stdout || "[]") as Array<{ name: string; login?: { password?: string } }>).find((i) => i.name === name);
+    if (!item?.login?.password) throw new Error(`${name} not found in Bitwarden.`);
+    return item.login.password;
+  },
   async check() {
     if (!(await which("bw"))) return { ok: false, message: "Bitwarden CLI (bw) not found" };
     const r = await run("bw", ["status"], { timeoutMs: 20_000 });
@@ -125,6 +139,12 @@ export const hashicorpVaultBackend: Backend<HV> = {
     const r = await run("vault", ["kv", "put", `-mount=${dest.mount}`, path, `${dest.field}=-`], { stdin: req.value });
     if (r.code !== 0) throw new Error(`vault kv put failed: ${redact(r.stderr, req.value)}`);
     return { reference: `vault:${dest.mount}/${path}#${dest.field}` };
+  },
+  async read(dest, name) {
+    const path = fill(dest.path, { name });
+    const r = await run("vault", ["kv", "get", `-mount=${dest.mount}`, `-field=${dest.field}`, path]);
+    if (r.code !== 0) throw new Error(`vault kv get failed: ${r.stderr.trim().slice(0, 200)}`);
+    return r.stdout.replace(/\n$/, "");
   },
   async check() {
     if (!(await which("vault"))) return { ok: false, message: "vault CLI not found" };
@@ -155,6 +175,17 @@ export const commandBackend: Backend<CMD> = {
       throw new Error(`${dest.command} exited ${r.code}: ${redact(r.stderr || r.stdout, req.value)}`);
     }
     return { reference: fill(dest.reference ?? `${dest.command}:{name}`, vars) };
+  },
+  async read(dest, name) {
+    if (!dest.readArgs) throw new Error(`Destination has no readArgs, so ${name} can't be shown from it.`);
+    const r = await run(dest.command, dest.readArgs.map((a) => fill(a, { name, description: "" })), { timeoutMs: 60_000 });
+    if (r.code !== 0) throw new Error(`${dest.command} exited ${r.code} while reading ${name}.`);
+    if (dest.readOutput === "export") {
+      const v = readEnvValue(r.stdout, name) ?? readEnvValue(r.stdout, r.stdout.match(/^\s*(?:export\s+)?([A-Za-z_]\w*)=/m)?.[1] ?? "");
+      if (v === undefined) throw new Error(`Couldn't parse ${dest.command} output for ${name}.`);
+      return v;
+    }
+    return r.stdout.replace(/\n$/, "");
   },
   async check(dest) {
     return (await which(dest.command)) || dest.command.includes("/")

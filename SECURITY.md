@@ -14,6 +14,16 @@
 - A compromised MCP host that renders a fake card. Check that the card comes from the `hushbox` server.
 - An agent that later reads the secret back from where it was stored (e.g. `cat .env`). hushbox keeps secrets out of the conversation when they are entered. Choose destinations (keychain, password manager, vault references) and permissions that also keep your agent from reading them back if that matters to you.
 
+## Showing stored secrets (`show_secret`)
+
+- Off by default, opt-in per destination. The model only learns that a card was shown.
+- The card's `reveal_secret_value` tool is "app only", but **that is enforced by the host, not by hushbox**. Any connected client (another approved OAuth client in remote mode, a misbehaving host, an agent replaying calls) could call it with its own public key. Every reveal therefore needs your **hushbox PIN** or an **on-device approval**. Without one, the caller gets an error and no ciphertext.
+- PIN: scrypt (N=2^15) hash in the 0600 config, compared in constant time on your device. It travels encrypted to the request key, like a secret. After 5 failures reveals lock for 15 minutes (`hushbox reveal unlock`). Use a PIN you don't use anywhere else, and never type it in chat.
+- The value is sealed to an ephemeral key made in the card (ECDH P-256 + AES-256-GCM). One reveal per card, wiped after `autoHideSeconds`. Copying is up to you, and hushbox can't clear your clipboard.
+- `~/.config/hushbox/audit.log` records requests, denials and reveals, with names only.
+- What reveal does **not** change: an agent with a shell on the same machine (e.g. Claude Code) could already read your keychain or `.env` directly. Reveal adds no new path for it, but it can't take that path away either.
+- Screen sharing and screenshots will capture a shown value. It starts hidden only if you press Hide, so reveal it when no one is watching.
+
 ## Remote mode (relay Worker)
 
 - The Worker relays MCP JSON-RPC. Secrets cross it only as ECDH/AES-GCM ciphertext made by the card for a per-request key that never leaves your agent, so a compromised Worker, Cloudflare account or log cannot read them. It can, however, see request metadata (secret names, descriptions, destination ids, stored references) and can drop, delay or replay messages. The card HTML also travels through the relay, so a malicious Worker could swap in a card that sends the value elsewhere: treat your own Cloudflare account and deployment as trusted for card integrity.

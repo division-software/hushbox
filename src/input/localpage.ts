@@ -65,9 +65,11 @@ export class LocalPage {
     if (!okHosts.includes(req.headers.host ?? "")) return this.send(res, 421, "bad host");
 
     const url = new URL(req.url ?? "/", `http://127.0.0.1:${this.port}`);
-    const m = url.pathname.match(/^\/r\/([0-9a-f-]{36})(\/submit|\/cancel|\/status)?$/);
+    const m = url.pathname.match(/^\/r\/([0-9a-f-]{36})(\/submit|\/cancel|\/status|\/reveal)?$/);
     if (!m) return this.send(res, 404, "not found");
     const [, id, action] = m;
+    const reveal = this.manager.reveals.get(id);
+    if (reveal) return this.handleReveal(req, res, id, action, reveal.boot, okHosts);
     if (req.method === "GET" && action === "/status") {
       const wait = Math.min(Number(url.searchParams.get("waitMs")) || 0, 25_000);
       if (wait && this.manager.status(id).state === "pending") await this.manager.wait(id, wait).catch(() => null);
@@ -100,6 +102,38 @@ export class LocalPage {
       return this.send(res, 200, JSON.stringify({ ok: true, outcome }), "application/json");
     } catch (err) {
       return this.send(res, 400, JSON.stringify({ ok: false, error: (err as Error).message }), "application/json");
+    }
+  }
+  private async handleReveal(
+    req: IncomingMessage,
+    res: ServerResponse,
+    id: string,
+    action: string | undefined,
+    boot: unknown,
+    okHosts: string[],
+  ) {
+    const json = (code: number, o: unknown) => this.send(res, code, JSON.stringify(o), "application/json");
+    if (req.method === "GET" && action === "/status") return json(200, this.manager.reveals.status(id));
+    if (req.method === "GET" && !action) {
+      const b = JSON.stringify({ ...(boot as object), transport: "http" }).replace(/</g, "\\u003c");
+      return this.send(res, 200, UI_HTML.replace("<!--HUSHBOX_BOOT-->", `<script>window.__HUSHBOX_BOOT__=${b}</script>`), "text/html; charset=utf-8");
+    }
+    if (req.method !== "POST" || action !== "/reveal") return this.send(res, 405, "method not allowed");
+    const origin = req.headers.origin;
+    if (origin && !okHosts.map((h) => `http://${h}`).includes(origin)) return this.send(res, 403, "bad origin");
+    if (!(req.headers["content-type"] ?? "").startsWith("application/json")) return this.send(res, 415, "json only");
+    const body = await readJson(req);
+    try {
+      const sealed = await this.manager.reveals.reveal({
+        requestId: id,
+        token: String(body?.token ?? ""),
+        uiPublicKey: String(body?.uiPublicKey ?? ""),
+        pin: body?.pin,
+        client: "local-page",
+      });
+      return json(200, { ok: true, sealed });
+    } catch (err) {
+      return json(400, { ok: false, error: (err as Error).message });
     }
   }
 }

@@ -131,6 +131,10 @@ export async function runWizard(): Promise<void> {
           secretVia: "stdin",
           secretEnvVar: "HUSHBOX_SECRET",
           reference: preset === "platform" ? `platform:apps/${item}#{name}` : `${command}:{name}`,
+          // `platform export <path> <field> <ENV>` prints an export line; lets show_secret read it back.
+          ...(preset === "platform"
+            ? { readArgs: ["export", `apps/${item}`, "{name}", "{name}"], readOutput: "export" as const }
+            : { readOutput: "raw" as const }),
         };
       },
     },
@@ -183,6 +187,9 @@ export async function runWizard(): Promise<void> {
 
   const cfg = ConfigSchema.parse({ defaultDestination, askDestination, inputMethod, requireConfirmation, destinations });
   saveConfig(cfg);
+  if (await confirm({ message: "Also allow Claude to show you stored secrets in a card (PIN-protected)?", default: false })) {
+    await setupReveal();
+  }
   console.log(`\n  Saved ${CONFIG_PATH}\n`);
 
   await offerClientInstall();
@@ -240,4 +247,48 @@ export async function doctor(): Promise<void> {
     const r = await checkDestination(d);
     console.log(`${r.ok ? "✓" : "✗"} ${id} [${d.type}] ${r.message}`);
   }
+}
+
+/** `hushbox reveal setup`: opt in to show_secret, pick destinations, set the PIN. */
+export async function setupReveal(): Promise<void> {
+  const { password } = await import("@inquirer/prompts");
+  const { hashPin, resetRevealLock } = await import("./reveal.js");
+  const { canRead } = await import("./backends/index.js");
+  const cfg = loadConfig();
+  const readable = Object.entries(cfg.destinations).filter(([, d]) => canRead(d));
+  if (!readable.length) {
+    console.log("  None of your destinations can be read back, so there is nothing to show.");
+    return;
+  }
+  console.log("\n  show_secret lets Claude open a card where YOU can see or copy a stored secret.");
+  console.log("  The model never receives the value. Each reveal needs your PIN or an approval on this computer.\n");
+  const destinations = await checkbox({
+    message: "Which destinations may be shown?",
+    choices: readable.map(([id, d]) => ({ name: d.label ?? id, value: id, checked: false })),
+    validate: (v) => (v.length ? true : "Pick at least one, or press Ctrl+C to leave it off"),
+  });
+  const approval = (await select({
+    message: "How should each reveal be approved?",
+    choices: [
+      { name: "hushbox PIN typed in the card (works from your phone) — recommended", value: "pin" },
+      { name: "Allow/Deny dialog on this computer", value: "device" },
+    ],
+  })) as "pin" | "device";
+  let pinHash = cfg.reveal.pinHash;
+  if (approval === "pin") {
+    const pin = await password({
+      message: "New hushbox PIN (6+ characters, not used anywhere else)",
+      mask: "*",
+      validate: (v) => (v.length >= 6 ? true : "At least 6 characters"),
+    });
+    const again = await password({ message: "Repeat PIN", mask: "*" });
+    if (pin !== again) throw new Error("PINs don't match.");
+    pinHash = await hashPin(pin);
+  }
+  const autoHideSeconds = Number(
+    await input({ message: "Hide the value again after how many seconds?", default: String(cfg.reveal.autoHideSeconds) }),
+  );
+  saveConfig({ ...cfg, reveal: { enabled: true, destinations, approval, pinHash, autoHideSeconds } });
+  resetRevealLock();
+  console.log("  ✓ Showing secrets is on. Restart the hushbox server/agent to apply. Turn it off with `hushbox reveal off`.");
 }

@@ -26,4 +26,9 @@ export interface Backend<D extends Destination = Destination> {
   store(dest: D, req: StoreRequest): Promise<StoreResult>;
   /** Cheap readiness check used by `hushbox doctor` and the setup wizard. */
   check(dest: D): Promise<CheckResult>;
+  /**
+   * Read a value back, for `show_secret` (reveal to the user, never the model).
+   * Optional: a backend without it can't be revealed.
+   */
+  read?(dest: D, name: string, opts?: { envFile?: string }): Promise<string>;
 }
