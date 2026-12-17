@@ -16,6 +16,7 @@ Usage:
   hushbox list                 Show what was stored where (names only)
   hushbox doctor               Check each destination is reachable
   hushbox reveal setup         Let Claude show you stored secrets in a card (PIN-protected)
+      [--destinations a,b --approval pin|device --pin-stdin --auto-hide 30]   (non-interactive)
   hushbox reveal off|unlock    Turn showing off / clear a wrong-PIN lockout
   hushbox reveal log           Recent reveal requests (names only)
   hushbox install              Add the MCP server to Claude Desktop / Claude Code
@@ -51,7 +52,19 @@ async function main() {
     }
     case "reveal": {
       const sub = rest[0];
-      if (sub === "setup") return (await import("./wizard.js")).setupReveal();
+      if (sub === "setup") {
+        const flag = (n: string) => {
+          const i = rest.indexOf(n);
+          return i >= 0 ? rest[i + 1] : undefined;
+        };
+        if (!rest.includes("--destinations")) return (await import("./wizard.js")).setupReveal();
+        return revealSetupNonInteractive({
+          destinations: (flag("--destinations") ?? "").split(",").map((x) => x.trim()).filter(Boolean),
+          approval: (flag("--approval") ?? "pin") as "pin" | "device",
+          pinStdin: rest.includes("--pin-stdin"),
+          autoHide: flag("--auto-hide"),
+        });
+      }
       if (sub === "unlock") {
         (await import("./reveal.js")).resetRevealLock();
         console.log("✓ Reveal lockout cleared.");
@@ -88,6 +101,39 @@ async function serve() {
   await server.connect(new StdioServerTransport());
   // stdout is the protocol channel; diagnostics go to stderr only.
   process.stderr.write(`hushbox ${VERSION} ready (${Object.keys(cfg.destinations).length} destinations)\n`);
+}
+
+/**
+ * Scriptable: `hushbox reveal setup --destinations a,b [--approval pin|device] [--pin-stdin] [--auto-hide 30]`.
+ * With --pin-stdin the PIN is read from stdin (one trailing newline dropped) and never echoed.
+ */
+async function revealSetupNonInteractive(o: { destinations: string[]; approval: "pin" | "device"; pinStdin: boolean; autoHide?: string }) {
+  const { saveConfig } = await import("./config.js");
+  const { canRead } = await import("./backends/index.js");
+  const { hashPin, resetRevealLock } = await import("./reveal.js");
+  const cfg = loadConfig();
+  if (!o.destinations.length) throw new Error("--destinations needs at least one destination id");
+  for (const id of o.destinations) {
+    const d = cfg.destinations[id];
+    if (!d) throw new Error(`Unknown destination "${id}"`);
+    if (!canRead(d)) throw new Error(`"${id}" can't be read back (for a command destination, set readArgs)`);
+  }
+  if (o.approval !== "pin" && o.approval !== "device") throw new Error("--approval must be pin or device");
+  let pinHash = cfg.reveal.pinHash;
+  if (o.approval === "pin") {
+    if (o.pinStdin) {
+      const chunks: Buffer[] = [];
+      for await (const c of process.stdin) chunks.push(c as Buffer);
+      let pin = Buffer.concat(chunks).toString("utf8").replace(/\r?\n$/, "");
+      if (pin.length < 6) throw new Error("PIN must be at least 6 characters");
+      pinHash = await hashPin(pin);
+      pin = "";
+    } else if (!pinHash) throw new Error("No PIN set yet: pass --pin-stdin (or run `hushbox reveal setup` interactively)");
+  }
+  const autoHideSeconds = o.autoHide ? Number(o.autoHide) : cfg.reveal.autoHideSeconds;
+  saveConfig({ ...cfg, reveal: { enabled: true, destinations: o.destinations, approval: o.approval, pinHash, autoHideSeconds } });
+  resetRevealLock();
+  console.log(`✓ Showing secrets is on for: ${o.destinations.join(", ")} (approval: ${o.approval}, auto-hide ${autoHideSeconds}s). Restart the hushbox server/agent to apply.`);
 }
 
 async function setInteractive(args: string[]) {
