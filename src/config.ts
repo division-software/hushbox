@@ -100,6 +100,8 @@ export const ConfigSchema = z.object({
       approval: z.enum(["pin", "device"]).default("pin"),
       /** scrypt hash set by `hushbox reveal setup`. */
       pinHash: z.string().optional(),
+      /** Digits-only PIN: the card opens the number pad. Unset = assume digits (the card has an ABC toggle). */
+      pinNumeric: z.boolean().optional(),
       autoHideSeconds: z.number().int().min(5).max(300).default(30),
     })
     .default({ enabled: false, destinations: [], approval: "pin", autoHideSeconds: 30 }),

@@ -81,6 +81,40 @@ function appTransport(app: App, boot: Boot, token: string): Transport {
   };
 }
 
+
+/* ---------------------------------------------------------------- keyboard */
+
+/**
+ * A2UI's TextField has no keyboard hint, so set `inputmode` on the rendered
+ * <input> (inside Lit shadow roots) ourselves. A masked field stays masked;
+ * only the phone keyboard changes. Re-applied on a short timer because Lit can
+ * re-create the element when components update.
+ */
+let keyboardMode: () => "numeric" | "text" | undefined = () => undefined;
+function deepInputs(n: Node, out: HTMLInputElement[] = []): HTMLInputElement[] {
+  if (n instanceof HTMLInputElement) out.push(n);
+  if (n instanceof Element && n.shadowRoot) deepInputs(n.shadowRoot, out);
+  n.childNodes.forEach((c) => deepInputs(c, out));
+  return out;
+}
+setInterval(() => {
+  const mode = keyboardMode();
+  for (const el of deepInputs(root)) {
+    if (mode === "numeric") {
+      if (el.inputMode !== "numeric") {
+        el.inputMode = "numeric";
+        el.setAttribute("pattern", "[0-9]*");
+        el.setAttribute("autocomplete", "off");
+        el.dataset.hbKbd = "1";
+      }
+    } else if (el.dataset.hbKbd) {
+      el.removeAttribute("inputmode");
+      el.removeAttribute("pattern");
+      delete el.dataset.hbKbd;
+    }
+  }
+}, 250);
+
 /* ------------------------------------------------------------ A2UI surface */
 
 /** The value field; `visible` switches the A2UI variant between obscured and plain text. */
@@ -214,6 +248,7 @@ function describeDone(boot: Boot, st: RequestStatus): [string, string] {
 }
 
 function mount(boot: Boot, transport: Transport, opts: { done?: [string, string]; onDone?: (text: string) => void } = {}) {
+  keyboardMode = () => (boot.keyboard === "numeric" ? "numeric" : undefined);
   let busy = false;
   let finished = false;
   const read = (path: string) => {
@@ -363,8 +398,13 @@ function revealComponents(boot: RevealBoot, phase: "locked" | "shown", visible: 
   ];
   if (phase === "locked") {
     if (boot.approval === "pin") {
-      col.push("pin");
-      comps.push({ id: "pin", component: "TextField", label: "hushbox PIN", variant: "obscured", value: { "@path": "/pin" } });
+      col.push("pinrow");
+      comps.push(
+        { id: "pinrow", component: "Row", children: ["pin", "kbd"], align: "end" },
+        { id: "pin", component: "TextField", label: "hushbox PIN", variant: "obscured", value: { "@path": "/pin" }, weight: 1 },
+        { id: "kbd_t", component: "Text", text: { "@path": "/kbdLabel" } },
+        { id: "kbd", component: "Button", child: "kbd_t", variant: "borderless", action: { event: { name: "toggle-kbd", context: {} } } },
+      );
     }
     col.push("buttons");
     comps.push(
@@ -408,6 +448,9 @@ function mountReveal(boot: RevealBoot, transport: RevealTransport, opts: { done?
   let busy = false;
   let value = "";
   let visible = false;
+  let pinMode: "numeric" | "text" = boot.pinKeyboard ?? "numeric";
+  let phase: "locked" | "shown" = "locked";
+  keyboardMode = () => (phase === "locked" && boot.approval === "pin" ? pinMode : undefined);
   let hideTimer: ReturnType<typeof setInterval> | undefined;
   const read = (path: string) => {
     const sig: any = processor.getSurface(SURFACE)?.dataModel.getSignal(path);
@@ -426,6 +469,11 @@ function mountReveal(boot: RevealBoot, transport: RevealTransport, opts: { done?
   };
 
   const processor = new MessageProcessor([basicCatalog], async (action) => {
+    if (action.name === "toggle-kbd") {
+      pinMode = pinMode === "numeric" ? "text" : "numeric";
+      set("/kbdLabel", pinMode === "numeric" ? "ABC" : "123");
+      return;
+    }
     if (action.name === "toggle" && value) {
       visible = !visible;
       render("shown");
@@ -461,6 +509,7 @@ function mountReveal(boot: RevealBoot, transport: RevealTransport, opts: { done?
         return;
       }
       value = await decryptFromUi(kp.privateKey, boot.requestId, r.sealed);
+      phase = "shown";
       set("/value", value);
       visible = true;
       render("shown");
@@ -501,6 +550,7 @@ function mountReveal(boot: RevealBoot, transport: RevealTransport, opts: { done?
           value: "",
           idle: true,
           showLabel: "Show secret",
+          kbdLabel: (boot.pinKeyboard ?? "numeric") === "numeric" ? "ABC" : "123",
           status: boot.approval === "device" ? "You'll be asked to approve this on your computer." : "",
         },
       },

@@ -84,6 +84,8 @@ export interface RevealBoot {
   reference?: string;
   publicKey: string;
   approval: "pin" | "device";
+  /** Keyboard for the PIN field on phones. */
+  pinKeyboard: "numeric" | "text";
   autoHideSeconds: number;
   expiresAt: string;
 }
@@ -139,6 +141,7 @@ export class RevealManager {
       reference,
       publicKey: publicKeyB64,
       approval: this.cfg.reveal.approval,
+      pinKeyboard: this.cfg.reveal.pinNumeric === false ? "text" : "numeric",
       autoHideSeconds: this.cfg.reveal.autoHideSeconds,
       expiresAt: new Date(Date.now() + this.cfg.timeoutSeconds * 1000).toISOString(),
     };

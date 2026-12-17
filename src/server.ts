@@ -148,11 +148,15 @@ export function createHushboxServer(cfg: Config, opts: ServerOptions = {}) {
           .string()
           .optional()
           .describe("dotenv destinations only: write to this project's .env instead (must be allowed by the user's config)."),
+        keyboard: z
+          .enum(["numeric", "text"])
+          .optional()
+          .describe("Use numeric for PINs and numeric codes: phones open the number pad. The field stays masked."),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       _meta: { ui: { resourceUri: UI_URI, visibility: ["model"] } },
     },
-    async (args: { name: string; description?: string; destination?: string; envFile?: string }, ctx: any) => {
+    async (args: { name: string; description?: string; destination?: string; envFile?: string; keyboard?: "numeric" | "text" }, ctx: any) => {
       // Re-entry after a 2026-07-28 URL-mode elicitation round trip.
       const rs = typeof ctx?.mcpReq?.requestState === "function" ? ctx.mcpReq.requestState() : ctx?.mcpReq?.requestState;
       const resumed = verifyState(rs);

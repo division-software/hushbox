@@ -275,6 +275,7 @@ export async function setupReveal(): Promise<void> {
     ],
   })) as "pin" | "device";
   let pinHash = cfg.reveal.pinHash;
+  let pinNumeric = cfg.reveal.pinNumeric;
   if (approval === "pin") {
     const pin = await password({
       message: "New hushbox PIN (6+ characters, not used anywhere else)",
@@ -284,11 +285,12 @@ export async function setupReveal(): Promise<void> {
     const again = await password({ message: "Repeat PIN", mask: "*" });
     if (pin !== again) throw new Error("PINs don't match.");
     pinHash = await hashPin(pin);
+    pinNumeric = /^\d+$/.test(pin);
   }
   const autoHideSeconds = Number(
     await input({ message: "Hide the value again after how many seconds?", default: String(cfg.reveal.autoHideSeconds) }),
   );
-  saveConfig({ ...cfg, reveal: { enabled: true, destinations, approval, pinHash, autoHideSeconds } });
+  saveConfig({ ...cfg, reveal: { enabled: true, destinations, approval, pinHash, pinNumeric, autoHideSeconds } });
   resetRevealLock();
   console.log("  ✓ Showing secrets is on. Restart the hushbox server/agent to apply. Turn it off with `hushbox reveal off`.");
 }

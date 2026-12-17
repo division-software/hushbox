@@ -133,7 +133,7 @@ hushbox reveal off
 - Every request, denial and reveal is written to `~/.config/hushbox/audit.log` (names only).
 - Supported by `.env`, macOS Keychain, libsecret, 1Password (`op read`), Bitwarden, HashiCorp Vault, and command destinations that set `readArgs`. For `platform`: `"readArgs": ["export", "apps/hushbox", "{name}", "{name}"], "readOutput": "export"`.
 
-The input card also has a **Show/Hide** toggle, so you can check what you pasted before saving.
+The input card also has a **Show/Hide** toggle, so you can check what you pasted before saving. On phones the PIN field opens the **number pad** but stays masked. **ABC** switches to the full keyboard for PINs with letters. `request_secret` takes `keyboard: "numeric"` for codes and PINs, too.
 
 ## Destinations
 

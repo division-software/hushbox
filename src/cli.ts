@@ -120,6 +120,7 @@ async function revealSetupNonInteractive(o: { destinations: string[]; approval: 
   }
   if (o.approval !== "pin" && o.approval !== "device") throw new Error("--approval must be pin or device");
   let pinHash = cfg.reveal.pinHash;
+  let pinNumeric = cfg.reveal.pinNumeric;
   if (o.approval === "pin") {
     if (o.pinStdin) {
       const chunks: Buffer[] = [];
@@ -127,11 +128,12 @@ async function revealSetupNonInteractive(o: { destinations: string[]; approval: 
       let pin = Buffer.concat(chunks).toString("utf8").replace(/\r?\n$/, "");
       if (pin.length < 6) throw new Error("PIN must be at least 6 characters");
       pinHash = await hashPin(pin);
+      pinNumeric = /^\d+$/.test(pin);
       pin = "";
     } else if (!pinHash) throw new Error("No PIN set yet: pass --pin-stdin (or run `hushbox reveal setup` interactively)");
   }
   const autoHideSeconds = o.autoHide ? Number(o.autoHide) : cfg.reveal.autoHideSeconds;
-  saveConfig({ ...cfg, reveal: { enabled: true, destinations: o.destinations, approval: o.approval, pinHash, autoHideSeconds } });
+  saveConfig({ ...cfg, reveal: { enabled: true, destinations: o.destinations, approval: o.approval, pinHash, pinNumeric, autoHideSeconds } });
   resetRevealLock();
   console.log(`✓ Showing secrets is on for: ${o.destinations.join(", ")} (approval: ${o.approval}, auto-hide ${autoHideSeconds}s). Restart the hushbox server/agent to apply.`);
 }

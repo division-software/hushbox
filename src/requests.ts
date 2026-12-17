@@ -27,6 +27,8 @@ export interface BootInfo {
   showDestinationPicker: boolean;
   requireConfirmation: boolean;
   envFile?: string;
+  /** "numeric": phones open the number pad (PINs, OTP codes). */
+  keyboard?: "numeric";
   expiresAt: string;
 }
 
@@ -56,7 +58,7 @@ export class RequestManager {
     return this.cfg;
   }
 
-  async create(args: { name: string; description?: string; destination?: string; envFile?: string }) {
+  async create(args: { name: string; description?: string; destination?: string; envFile?: string; keyboard?: "numeric" | "text" }) {
     assertSecretName(args.name);
     const cfg = this.cfg;
     if (args.destination && !cfg.destinations[args.destination]) {
@@ -90,6 +92,7 @@ export class RequestManager {
       showDestinationPicker,
       requireConfirmation: cfg.requireConfirmation,
       envFile: args.envFile ? resolve(expandHome(args.envFile)) : undefined,
+      keyboard: args.keyboard === "numeric" ? "numeric" : undefined,
       expiresAt: new Date(Date.now() + ttl).toISOString(),
     };
     const p: Pending = {
